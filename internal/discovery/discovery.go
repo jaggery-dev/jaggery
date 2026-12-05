@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/miekg/dns"
+
 	"github.com/jaggery-dev/jaggery/internal/identity"
 	"github.com/jaggery-dev/jaggery/internal/mdns"
 	"github.com/jaggery-dev/jaggery/internal/netif"
@@ -231,6 +233,19 @@ func PeerFrom(entry mdns.Entry) (Peer, bool) {
 		peer.Name = strings.TrimSuffix(strings.TrimSuffix(entry.Host, "."), ".local")
 	}
 	return peer, true
+}
+
+// WhoAnswers asks for name's IPv4 address and returns the addresses of the
+// devices that answered within timeout.
+func (s *Session) WhoAnswers(ctx context.Context, name string, timeout time.Duration) ([]netip.Addr, error) {
+	return s.conn.Responders(ctx, name, dns.TypeA, timeout)
+}
+
+// AnyoneAnswers asks every device on the network which services it offers,
+// and returns the addresses of those that answered within timeout: a
+// positive control, since printers, speakers and phones answer it.
+func (s *Session) AnyoneAnswers(ctx context.Context, timeout time.Duration) ([]netip.Addr, error) {
+	return s.conn.Responders(ctx, "_services._dns-sd._udp.local.", dns.TypePTR, timeout)
 }
 
 // LookupAddr names the device at addr from its own mDNS answer, e.g.

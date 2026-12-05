@@ -69,10 +69,10 @@ again. Run it on each machine when one has left the house for good.
 	doctorHelp = `usage: jag doctor
 
 Checks this machine and its network: its identity, the agent, multicast, the
-names jaggery.local and ai.local (and whether anything outside the house
-answers for them), port 80, whether approved machines can reach it, its AI
-runtimes, the clock and updates. Each check that fails says how to
-fix it.
+names jaggery.local and ai.local (whether anything outside the house answers
+for them, and whether the machine answering for them hears other devices
+ask), port 80, whether approved machines can reach it, its AI runtimes, the
+clock and updates. Each check that fails says how to fix it.
 
 Exits 0 when every check passed, 4 when some only warned, 5 when any failed.
 `
