@@ -25,6 +25,8 @@ Two names are shared by the whole house: **`jaggery.local`** (the page) and **`a
 
 Each machine also keeps its own `<hostname>.local`.
 
+The agent checks the machine's network every 5 seconds. When it changes (another Wi-Fi, a cable plugged in, a USB network adapter unplugged), every name the machine answers for gives the new addresses within seconds, without a restart.
+
 The name holder also answers for the names the owner gives apps (`jag apps name "Open WebUI" chat`), and any agent that receives a request for `chat.local` passes it on to the app, on its own machine and port. It only ever reaches apps the house can already open at their machine's address.
 
 ## The page

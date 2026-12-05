@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/netip"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jaggery-dev/jaggery/internal/identity"
@@ -66,6 +67,9 @@ type Session struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	errs   chan error
+
+	mu     sync.Mutex
+	ifaces []netif.Interface // what's announced; changed by SetInterfaces
 }
 
 // Open binds the mDNS socket and starts reading.
@@ -74,13 +78,9 @@ func Open(ifaces []netif.Interface) (*Session, error) {
 		return nil, errors.New("no usable network interface: other machines cannot reach this one")
 	}
 
-	netIfaces := make([]net.Interface, 0, len(ifaces))
-	for _, iface := range ifaces {
-		resolved, err := net.InterfaceByName(iface.Name)
-		if err != nil {
-			return nil, fmt.Errorf("resolving interface %s: %w", iface.Name, err)
-		}
-		netIfaces = append(netIfaces, *resolved)
+	netIfaces, err := resolve(ifaces)
+	if err != nil {
+		return nil, err
 	}
 
 	conn, err := mdns.Open(netIfaces)
@@ -89,27 +89,67 @@ func Open(ifaces []netif.Interface) (*Session, error) {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Session{conn: conn, ctx: ctx, cancel: cancel, errs: make(chan error, 8)}
+	s := &Session{conn: conn, ctx: ctx, cancel: cancel, errs: make(chan error, 8), ifaces: ifaces}
 	go func() { s.errs <- conn.Run(ctx) }()
 	return s, nil
 }
 
-// Announce publishes this machine until the session is closed.
-func (s *Session) Announce(id *identity.Identity, port int, ifaces []netif.Interface) {
-	addrs := make([]netip.Addr, 0, len(ifaces))
+func resolve(ifaces []netif.Interface) ([]net.Interface, error) {
+	out := make([]net.Interface, 0, len(ifaces))
 	for _, iface := range ifaces {
-		addrs = append(addrs, iface.Addrs...)
+		resolved, err := net.InterfaceByName(iface.Name)
+		if err != nil {
+			return nil, fmt.Errorf("resolving interface %s: %w", iface.Name, err)
+		}
+		out = append(out, *resolved)
 	}
+	return out, nil
+}
 
+// SetInterfaces moves the session to the machine's interfaces as they are
+// now: the socket listens on the new ones, and every announcement gives the
+// new addresses within seconds. Without it, an address from start-up (a USB
+// network adapter since unplugged, the previous Wi-Fi) is announced until
+// the agent restarts.
+func (s *Session) SetInterfaces(ifaces []netif.Interface) error {
+	if len(ifaces) == 0 {
+		return errors.New("no usable network interface: other machines cannot reach this one")
+	}
+	netIfaces, err := resolve(ifaces)
+	if err != nil {
+		return err
+	}
+	if err := s.conn.SetInterfaces(netIfaces); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.ifaces = ifaces
+	s.mu.Unlock()
+	return nil
+}
+
+// addrs are the addresses announced for this machine: those of the session's
+// interfaces as last set.
+func (s *Session) addrs() []netip.Addr {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []netip.Addr
+	for _, iface := range s.ifaces {
+		out = append(out, iface.Addrs...)
+	}
+	return out
+}
+
+// Announce publishes this machine until the session is closed.
+func (s *Session) Announce(id *identity.Identity, port int) {
 	svc := mdns.Service{
 		Instance: id.Name,
 		Type:     Service,
 		Host:     id.Name + ".local.",
 		Port:     port,
 		Text:     TXTRecords(id),
-		Addrs:    addrs,
 	}
-	go func() { s.errs <- s.conn.Serve(s.ctx, svc) }()
+	go func() { s.errs <- s.conn.Serve(s.ctx, svc, s.addrs) }()
 }
 
 // SharedNames are the house-wide names one elected agent answers for. Both are
@@ -121,32 +161,20 @@ var SharedNames = []string{"jaggery.local.", "ai.local."}
 // reports true, until the session is closed. holds is told whether another
 // machine is currently claiming the name.
 // ipv6 gives the IPv6 addresses to publish too, or none.
-func (s *Session) AnnounceAlias(name string, ifaces []netif.Interface, ipv6 func() []netip.Addr, holds func(contested bool) bool) {
-	addrs := make([]netip.Addr, 0, len(ifaces))
-	for _, iface := range ifaces {
-		addrs = append(addrs, iface.Addrs...)
-	}
-	go func() { s.errs <- s.conn.ServeAlias(s.ctx, name, addrs, ipv6, holds) }()
+func (s *Session) AnnounceAlias(name string, ipv6 func() []netip.Addr, holds func(contested bool) bool) {
+	go func() { s.errs <- s.conn.ServeAlias(s.ctx, name, s.addrs, ipv6, holds) }()
 }
 
 // WatchSharedNames calls seen for each address, other than this machine's,
 // that answers for one of SharedNames, until the session is closed.
-func (s *Session) WatchSharedNames(ifaces []netif.Interface, seen func(name string, addr netip.Addr)) {
-	var addrs []netip.Addr
-	for _, iface := range ifaces {
-		addrs = append(addrs, iface.Addrs...)
-	}
-	go s.conn.WatchClaims(s.ctx, SharedNames, addrs, seen)
+func (s *Session) WatchSharedNames(seen func(name string, addr netip.Addr)) {
+	go s.conn.WatchClaims(s.ctx, SharedNames, s.addrs, seen)
 }
 
 // AnnounceAliasUntil is AnnounceAlias until ctx ends, for names that come
 // and go, such as the house's app names (track W). Ending sends a goodbye if
 // this machine was answering.
-func (s *Session) AnnounceAliasUntil(ctx context.Context, name string, ifaces []netif.Interface, ipv6 func() []netip.Addr, holds func(contested bool) bool) {
-	addrs := make([]netip.Addr, 0, len(ifaces))
-	for _, iface := range ifaces {
-		addrs = append(addrs, iface.Addrs...)
-	}
+func (s *Session) AnnounceAliasUntil(ctx context.Context, name string, ipv6 func() []netip.Addr, holds func(contested bool) bool) {
 	ctx, cancel := context.WithCancel(ctx)
 	go func() {
 		defer cancel()
@@ -155,7 +183,7 @@ func (s *Session) AnnounceAliasUntil(ctx context.Context, name string, ifaces []
 		case <-ctx.Done():
 		}
 	}()
-	go func() { _ = s.conn.ServeAlias(ctx, name, addrs, ipv6, holds) }()
+	go func() { _ = s.conn.ServeAlias(ctx, name, s.addrs, ipv6, holds) }()
 }
 
 // Find queries for peers, skipping this machine.

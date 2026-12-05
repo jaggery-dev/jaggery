@@ -39,7 +39,10 @@ const (
 // caller can decide who backs off. Backing off is the only remedy that works:
 // re-announcing over a rival was measured not to help, because a querying
 // client takes whichever answers arrive and the rival keeps answering.
-func (c *Conn) ServeAlias(ctx context.Context, name string, addrs []netip.Addr, ipv6 func() []netip.Addr, holds func(contested bool) bool) error {
+//
+// addrs and ipv6 give the machine's current addresses, read for every answer;
+// while holding the name, a change is announced within aliasCheck.
+func (c *Conn) ServeAlias(ctx context.Context, name string, addrs, ipv6 func() []netip.Addr, holds func(contested bool) bool) error {
 	name = dns.Fqdn(name)
 
 	var (
@@ -55,7 +58,7 @@ func (c *Conn) ServeAlias(ctx context.Context, name string, addrs []netip.Addr, 
 
 	remove := c.addHandler(func(msg *dns.Msg, _ netip.Addr) {
 		if msg.Response {
-			if rivalClaims(msg, name, addrs) {
+			if rivalClaims(msg, name, addrs()) {
 				mu.Lock()
 				rivalSeen = time.Now()
 				mu.Unlock()
@@ -70,7 +73,7 @@ func (c *Conn) ServeAlias(ctx context.Context, name string, addrs []netip.Addr, 
 		}
 		for _, q := range msg.Question {
 			if aliasAsked(q, name) && holds(contested()) {
-				_ = c.send(aliasResponse(name, addrs, published6(ipv6), aliasTTL))
+				_ = c.send(aliasResponse(name, addrs(), published6(ipv6), aliasTTL))
 				return
 			}
 		}
@@ -97,24 +100,33 @@ func (c *Conn) ServeAlias(ctx context.Context, name string, addrs []netip.Addr, 
 	defer ticker.Stop()
 
 	holding := false
-	var lastAnnounce time.Time
+	var (
+		lastAnnounce time.Time
+		said4, said6 []netip.Addr // what the last announcement gave
+	)
 	for {
 		now := holds(contested())
+		v4, v6 := addrs(), published6(ipv6)
+		changed := !sameAddrs(v4, said4) || !sameAddrs(v6, said6)
 		switch {
-		case now && (!holding || time.Since(lastAnnounce) >= aliasTTL/2*time.Second):
-			if err := c.send(aliasResponse(name, addrs, published6(ipv6), aliasTTL)); err != nil {
-				return err
+		case now && (!holding || changed || time.Since(lastAnnounce) >= aliasTTL/2*time.Second):
+			// Cache-flush replaces an address that's no longer in the set. A
+			// failed send (the network gone for a moment) is tried again at
+			// the next check, rather than ending the name for good.
+			if c.send(aliasResponse(name, v4, v6, aliasTTL)) == nil {
+				lastAnnounce = time.Now()
+				said4, said6 = v4, v6
 			}
-			lastAnnounce = time.Now()
 		case !now && holding:
-			_ = c.send(aliasResponse(name, addrs, published6(ipv6), 0)) // goodbye
+			_ = c.send(aliasResponse(name, said4, said6, 0)) // goodbye
+			said4, said6 = nil, nil
 		}
 		holding = now
 
 		select {
 		case <-ctx.Done():
 			if holding {
-				_ = c.send(aliasResponse(name, addrs, published6(ipv6), 0))
+				_ = c.send(aliasResponse(name, said4, said6, 0))
 			}
 			return nil
 		case <-ticker.C:
@@ -154,7 +166,9 @@ func claimedAddrs(msg *dns.Msg, name string, ours []netip.Addr) []netip.Addr {
 // WatchClaims calls seen for every address, other than ours, that answers
 // for one of names, until ctx ends. It only listens: the caller decides
 // which addresses belong to the house.
-func (c *Conn) WatchClaims(ctx context.Context, names []string, ours []netip.Addr, seen func(name string, addr netip.Addr)) {
+//
+// ours gives this machine's current addresses.
+func (c *Conn) WatchClaims(ctx context.Context, names []string, ours func() []netip.Addr, seen func(name string, addr netip.Addr)) {
 	fqdns := make([]string, len(names))
 	for i, n := range names {
 		fqdns[i] = dns.Fqdn(n)
@@ -164,7 +178,7 @@ func (c *Conn) WatchClaims(ctx context.Context, names []string, ours []netip.Add
 			return
 		}
 		for _, name := range fqdns {
-			for _, addr := range claimedAddrs(msg, name, ours) {
+			for _, addr := range claimedAddrs(msg, name, ours()) {
 				seen(name, addr)
 			}
 		}

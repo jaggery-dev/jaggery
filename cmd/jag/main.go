@@ -230,16 +230,16 @@ func up() error {
 		return err
 	}
 	defer session.Close()
-	session.Announce(id, discovery.AgentPort, usable)
+	session.Announce(id, discovery.AgentPort)
 	activityRec.setLookup(session.LookupAddr)
 	holdsNames := func(contested bool) bool { return loadHouse().HoldsNames(id.ID, contested) }
 	for _, name := range discovery.SharedNames {
-		session.AnnounceAlias(name, usable, ipv6ForNames, holdsNames)
+		session.AnnounceAlias(name, ipv6ForNames, holdsNames)
 	}
-	session.WatchSharedNames(usable, func(name string, addr netip.Addr) { nameClaims.add(name, addr, time.Now()) })
+	session.WatchSharedNames(func(name string, addr netip.Addr) { nameClaims.add(name, addr, time.Now()) })
 	appNamesCtx, stopAppNames := context.WithCancel(context.Background())
 	defer stopAppNames()
-	go serveAppNames(appNamesCtx, session, usable, holdsNames)
+	go serveAppNames(appNamesCtx, session, holdsNames)
 
 	served := []int{discovery.AgentPort, discovery.SecurePort}
 	if err := serveWeb(api, discovery.WebPort); err != nil {
@@ -258,6 +258,7 @@ func up() error {
 	ctx, restart := context.WithCancelCause(sigCtx)
 	defer restart(nil)
 
+	go watchNetwork(ctx, session, usable, netif.Usable, networkWait, os.Stdout)
 	go watchReach(ctx, id, store, served)
 	go watchSelf(ctx, restart)
 	go watchUpdates(ctx, id, store, stateDir)
@@ -320,6 +321,89 @@ func waitForNetwork(usable func() ([]netif.Interface, map[string]string, error),
 		case <-time.After(every):
 		}
 	}
+}
+
+// interfaceSetter is what watchNetwork moves to a new network: the discovery
+// session, or a fake in tests.
+type interfaceSetter interface {
+	SetInterfaces([]netif.Interface) error
+}
+
+// watchNetwork re-reads the machine's interfaces every so often and moves
+// the session to them when they change, until ctx ends. A USB network
+// adapter unplugged, a laptop on another Wi-Fi or a cable plugged in would
+// otherwise leave the agent announcing the addresses it started with. With
+// no network at all, the last one is kept until another appears.
+func watchNetwork(ctx context.Context, session interfaceSetter, current []netif.Interface, usable func() ([]netif.Interface, map[string]string, error), every time.Duration, out io.Writer) {
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	lost := false
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		now, _, err := usable()
+		if err != nil {
+			continue
+		}
+		if len(now) == 0 {
+			if !lost {
+				fmt.Fprintln(out, "network lost: waiting for one")
+				lost = true
+			}
+			continue
+		}
+		if sameNetwork(now, current) {
+			if lost {
+				fmt.Fprintln(out, "network back")
+				lost = false
+			}
+			continue
+		}
+		if err := session.SetInterfaces(now); err != nil {
+			fmt.Fprintln(out, "warning: the network changed, but announcing on it failed:", err)
+			continue
+		}
+		lost = false
+		fmt.Fprintf(out, "network changed: announcing on %s\n", describeInterfaces(now))
+		current = now
+	}
+}
+
+// sameNetwork reports whether a and b are the same interfaces with the same
+// announceable addresses. IPv6 link-local addresses are left out: they are
+// read afresh for every announcement already.
+func sameNetwork(a, b []netif.Interface) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	addrs := make(map[string]string, len(b))
+	for _, iface := range b {
+		addrs[iface.Name] = joinAddrs(sortedAddrs(iface.Addrs))
+	}
+	for _, iface := range a {
+		if got, ok := addrs[iface.Name]; !ok || got != joinAddrs(sortedAddrs(iface.Addrs)) {
+			return false
+		}
+	}
+	return true
+}
+
+func sortedAddrs(addrs []netip.Addr) []netip.Addr {
+	out := append([]netip.Addr(nil), addrs...)
+	sort.Slice(out, func(i, j int) bool { return out[i].Less(out[j]) })
+	return out
+}
+
+// describeInterfaces is "wlan0 (192.0.2.10), eth0 (192.0.2.11)".
+func describeInterfaces(ifaces []netif.Interface) string {
+	parts := make([]string, 0, len(ifaces))
+	for _, iface := range ifaces {
+		parts = append(parts, iface.Name+" ("+joinAddrs(iface.Addrs)+")")
+	}
+	return strings.Join(parts, ", ")
 }
 
 // scanReport decides when a failed peer scan is worth a warning. One failure

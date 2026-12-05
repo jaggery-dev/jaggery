@@ -156,7 +156,7 @@ func TestWatchClaimsReportsOtherAddressesForTheNames(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		c.WatchClaims(ctx, []string{"jaggery.local", "ai.local"}, ours, func(n string, a netip.Addr) { got <- claim{n, a} })
+		c.WatchClaims(ctx, []string{"jaggery.local", "ai.local"}, func() []netip.Addr { return ours }, func(n string, a netip.Addr) { got <- claim{n, a} })
 		close(done)
 	}()
 	for len(c.handlerList()) == 0 {
