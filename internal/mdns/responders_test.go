@@ -50,7 +50,7 @@ func TestRespondersAreTheDevicesThatAnsweredForTheName(t *testing.T) {
 		{question, printer}, // a question, not an answer
 	} {
 		for _, h := range c.handlerList() {
-			h(in.msg, in.from)
+			h(in.msg, netip.AddrPortFrom(in.from, Port))
 		}
 	}
 	got := <-result

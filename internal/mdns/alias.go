@@ -56,7 +56,7 @@ func (c *Conn) ServeAlias(ctx context.Context, name string, addrs, ipv6 func() [
 		return !rivalSeen.IsZero() && time.Since(rivalSeen) < 2*aliasTTL*time.Second
 	}
 
-	remove := c.addHandler(func(msg *dns.Msg, _ netip.Addr) {
+	remove := c.addHandler(func(msg *dns.Msg, from netip.AddrPort) {
 		if msg.Response {
 			if rivalClaims(msg, name, addrs()) {
 				mu.Lock()
@@ -73,7 +73,7 @@ func (c *Conn) ServeAlias(ctx context.Context, name string, addrs, ipv6 func() [
 		}
 		for _, q := range msg.Question {
 			if aliasAsked(q, name) && holds(contested()) {
-				_ = c.send(aliasResponse(name, addrs(), published6(ipv6), aliasTTL))
+				_ = c.answer(msg, from, aliasResponse(name, addrs(), published6(ipv6), aliasTTL))
 				return
 			}
 		}
@@ -173,7 +173,7 @@ func (c *Conn) WatchClaims(ctx context.Context, names []string, ours func() []ne
 	for i, n := range names {
 		fqdns[i] = dns.Fqdn(n)
 	}
-	remove := c.addHandler(func(msg *dns.Msg, _ netip.Addr) {
+	remove := c.addHandler(func(msg *dns.Msg, _ netip.AddrPort) {
 		if !msg.Response {
 			return
 		}

@@ -123,7 +123,7 @@ func TestServeAliasAnnouncesChangedAddresses(t *testing.T) {
 	for _, h := range c.handlerList() {
 		q := new(dns.Msg)
 		q.SetQuestion("names-test.local.", dns.TypeA)
-		h(q, netip.MustParseAddr("192.0.2.50"))
+		h(q, netip.AddrPortFrom(netip.MustParseAddr("192.0.2.50"), Port))
 	}
 	waitFor(t, msgs, "names-test.local.", "192.0.2.77")
 }
