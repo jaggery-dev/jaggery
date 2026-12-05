@@ -28,6 +28,11 @@ const (
 	// defaultTTL is what RFC 6762 recommends for shared records.
 	defaultTTL = 120
 
+	// addrCheck is how often an announcer looks for changed addresses, so a
+	// machine that moves network or loses an interface says so within
+	// seconds instead of at its next routine announcement.
+	addrCheck = 5 * time.Second
+
 	readBuffer = 9000
 )
 
@@ -49,7 +54,7 @@ type Service struct {
 	Host     string // e.g. "desktop.local."
 	Port     int
 	Text     []string
-	Addrs    []netip.Addr
+	Addrs    []netip.Addr // filled in from Serve's addrs at each announcement
 }
 
 func (s Service) instanceFQDN() string {
@@ -65,13 +70,19 @@ type handler func(*dns.Msg, netip.Addr)
 // Conn is a bound mDNS socket. One per agent; queries and responses share it
 // because only one socket can usefully hold the port.
 type Conn struct {
-	pc     *ipv4.PacketConn
-	ifaces []net.Interface
+	pc *ipv4.PacketConn
+
+	// sendMu keeps one send's choice of interface from being changed by
+	// another send between setting it and writing.
+	sendMu sync.Mutex
 
 	mu       sync.Mutex
+	ifaces   []net.Interface
 	handlers map[int]handler
 	nextID   int
 	closed   bool
+
+	sent func(*dns.Msg) // tests see each message sent; nil otherwise
 }
 
 // Open binds port 5353 and joins the mDNS group on every supplied interface.
@@ -109,7 +120,46 @@ func Open(ifaces []net.Interface) (*Conn, error) {
 
 // Interfaces reports the interfaces the group was actually joined on.
 func (c *Conn) Interfaces() []net.Interface {
-	return c.ifaces
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]net.Interface(nil), c.ifaces...)
+}
+
+// SetInterfaces moves the socket to a new set of interfaces: it joins the
+// group on the ones that are new and leaves the ones that are gone, so a
+// network that appears after start-up (Wi-Fi joining, a cable plugged in) is
+// used without a restart. If the group can't be joined on any of them, the
+// old set is kept and the error returned.
+func (c *Conn) SetInterfaces(ifaces []net.Interface) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	had := make(map[int]bool, len(c.ifaces))
+	for _, iface := range c.ifaces {
+		had[iface.Index] = true
+	}
+	want := make(map[int]bool, len(ifaces))
+	joined := make([]net.Interface, 0, len(ifaces))
+	var errs []error
+	for _, iface := range ifaces {
+		want[iface.Index] = true
+		if !had[iface.Index] {
+			if err := c.pc.JoinGroup(&iface, &net.UDPAddr{IP: groupV4}); err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", iface.Name, err))
+				continue
+			}
+		}
+		joined = append(joined, iface)
+	}
+	if len(joined) == 0 {
+		return fmt.Errorf("mdns: could not join the group on any interface: %w", errors.Join(errs...))
+	}
+	for _, iface := range c.ifaces {
+		if !want[iface.Index] {
+			_ = c.pc.LeaveGroup(&iface, &net.UDPAddr{IP: groupV4}) // fails if it's already gone
+		}
+	}
+	c.ifaces = joined
+	return nil
 }
 
 func (c *Conn) Close() error {
@@ -184,14 +234,20 @@ func (c *Conn) Run(ctx context.Context) error {
 // send writes a message to the group on every joined interface, setting the
 // outbound interface each time. Without that, macOS has no route and fails.
 func (c *Conn) send(msg *dns.Msg) error {
+	if c.sent != nil {
+		c.sent(msg)
+	}
 	raw, err := msg.Pack()
 	if err != nil {
 		return fmt.Errorf("mdns: packing message: %w", err)
 	}
 
 	dst := &net.UDPAddr{IP: groupV4, Port: Port}
+	ifaces := c.Interfaces()
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
 	var errs []error
-	for _, iface := range c.ifaces {
+	for _, iface := range ifaces {
 		if err := c.pc.SetMulticastInterface(&iface); err != nil {
 			errs = append(errs, fmt.Errorf("%s: scoping: %w", iface.Name, err))
 			continue
@@ -200,7 +256,7 @@ func (c *Conn) send(msg *dns.Msg) error {
 			errs = append(errs, fmt.Errorf("%s: %w", iface.Name, err))
 		}
 	}
-	if len(errs) == len(c.ifaces) {
+	if len(errs) == len(ifaces) {
 		return fmt.Errorf("mdns: send failed on every interface: %w", errors.Join(errs...))
 	}
 	return nil
@@ -309,40 +365,63 @@ func collect(into map[string]*Entry, msg *dns.Msg, typeFQDN string) {
 }
 
 // Serve announces a service and answers queries for it until ctx is done.
-func (c *Conn) Serve(ctx context.Context, svc Service) error {
+// addrs gives the machine's current addresses; it is read for every answer,
+// and a change is announced within addrCheck. A failed send (the network
+// gone for a moment) doesn't stop it: the next one is tried as usual.
+func (c *Conn) Serve(ctx context.Context, svc Service, addrs func() []netip.Addr) error {
+	current := func() Service {
+		s := svc
+		s.Addrs = addrs()
+		return s
+	}
 	remove := c.addHandler(func(msg *dns.Msg, _ netip.Addr) {
 		if msg.Response || len(msg.Question) == 0 {
 			return
 		}
+		s := current()
 		for _, q := range msg.Question {
-			if !c.shouldAnswer(q, svc) {
+			if !c.shouldAnswer(q, s) {
 				continue
 			}
-			if err := c.send(response(svc)); err != nil {
-				return
-			}
+			_ = c.send(response(s))
 			return
 		}
 	})
 	defer remove()
 
 	// Announce unsolicited so peers learn about us without having to ask.
-	if err := c.send(response(svc)); err != nil {
-		return err
-	}
+	announced := current()
+	_ = c.send(response(announced))
+	last := time.Now()
 
-	ticker := time.NewTicker(time.Duration(defaultTTL/2) * time.Second)
+	ticker := time.NewTicker(addrCheck)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			if err := c.send(response(svc)); err != nil {
-				return err
-			}
+		}
+		now := current()
+		if sameAddrs(now.Addrs, announced.Addrs) && time.Since(last) < defaultTTL/2*time.Second {
+			continue
+		}
+		_ = c.send(response(now))
+		announced, last = now, time.Now()
+	}
+}
+
+// sameAddrs reports whether a and b hold the same addresses, in any order.
+func sameAddrs(a, b []netip.Addr) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for _, x := range a {
+		if !containsAddr(b, x) {
+			return false
 		}
 	}
+	return true
 }
 
 func (c *Conn) shouldAnswer(q dns.Question, svc Service) bool {
@@ -384,8 +463,10 @@ func response(svc Service) *dns.Msg {
 		if !addr.Is4() {
 			continue
 		}
+		// Cache-flush: the machine's name has only these addresses, so one
+		// it no longer has is dropped from caches now, not when it expires.
 		msg.Extra = append(msg.Extra, &dns.A{
-			Hdr: dns.RR_Header{Name: svc.Host, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: defaultTTL},
+			Hdr: dns.RR_Header{Name: svc.Host, Rrtype: dns.TypeA, Class: dns.ClassINET | cacheFlush, Ttl: defaultTTL},
 			A:   net.IP(addr.AsSlice()),
 		})
 	}
