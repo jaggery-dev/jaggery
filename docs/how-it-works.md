@@ -21,7 +21,7 @@ Approved machines talk to each other only over **mutual TLS** with those pinned 
 
 ## Names
 
-Two names are shared by the whole house: **`jaggery.local`** (the page) and **`ai.local`** (the AI endpoint). One machine, the *name holder*, answers for them over mDNS. The house agrees on it without voting: a machine that stays on beats a laptop (laptops sleep), then one that can serve port 80 beats one that can't, and then the lowest id wins. If the holder goes away, the next one takes over within seconds.
+Two names are shared by the whole house: **`jaggery.local`** (the page) and **`ai.local`** (the AI endpoint). One machine, the *name holder*, answers for them over mDNS. The house agrees on it without voting: a machine that stays on beats a laptop (laptops sleep), then one that can serve port 80 beats one that can't, and then the lowest id wins. If the holder goes away, the next one takes over within seconds. It answers both kinds of lookup: the full kind that Apple devices and Linux use, and the one-shot kind that simpler resolvers, such as Android's, send.
 
 Each machine also keeps its own `<hostname>.local`.
 

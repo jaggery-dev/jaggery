@@ -65,7 +65,8 @@ func (s Service) typeFQDN() string {
 	return s.Type + ".local."
 }
 
-type handler func(*dns.Msg, netip.Addr)
+// handler sees every message read, with the address and port it came from.
+type handler func(*dns.Msg, netip.AddrPort)
 
 // Conn is a bound mDNS socket. One per agent; queries and responses share it
 // because only one socket can usefully hold the port.
@@ -211,10 +212,10 @@ func (c *Conn) Run(ctx context.Context) error {
 			continue
 		}
 
-		from, _ := netip.AddrFromSlice(net.IP(nil))
+		var from netip.AddrPort
 		if udp, ok := src.(*net.UDPAddr); ok {
 			if a, ok := netip.AddrFromSlice(udp.IP); ok {
-				from = a.Unmap()
+				from = netip.AddrPortFrom(a.Unmap(), uint16(udp.Port))
 			}
 		}
 
@@ -269,7 +270,7 @@ func (c *Conn) Query(ctx context.Context, serviceType string, timeout time.Durat
 		gathered = make(map[string]*Entry)
 	)
 
-	remove := c.addHandler(func(msg *dns.Msg, _ netip.Addr) {
+	remove := c.addHandler(func(msg *dns.Msg, _ netip.AddrPort) {
 		if len(msg.Answer) == 0 && len(msg.Extra) == 0 {
 			return
 		}
@@ -374,17 +375,16 @@ func (c *Conn) Serve(ctx context.Context, svc Service, addrs func() []netip.Addr
 		s.Addrs = addrs()
 		return s
 	}
-	remove := c.addHandler(func(msg *dns.Msg, _ netip.Addr) {
+	remove := c.addHandler(func(msg *dns.Msg, from netip.AddrPort) {
 		if msg.Response || len(msg.Question) == 0 {
 			return
 		}
 		s := current()
 		for _, q := range msg.Question {
-			if !c.shouldAnswer(q, s) {
-				continue
+			if c.shouldAnswer(q, s) {
+				_ = c.answer(msg, from, response(s))
+				return
 			}
-			_ = c.send(response(s))
-			return
 		}
 	})
 	defer remove()
@@ -505,7 +505,8 @@ func (c *Conn) Responders(ctx context.Context, name string, qtype uint16, timeou
 		mu   sync.Mutex
 		seen []netip.Addr
 	)
-	remove := c.addHandler(func(msg *dns.Msg, from netip.Addr) {
+	remove := c.addHandler(func(msg *dns.Msg, src netip.AddrPort) {
+		from := src.Addr()
 		if !msg.Response || !from.IsValid() {
 			return
 		}
@@ -550,7 +551,7 @@ func (c *Conn) LookupAddr(ctx context.Context, addr netip.Addr, timeout time.Dur
 		return "", err
 	}
 	found := make(chan string, 1)
-	remove := c.addHandler(func(msg *dns.Msg, _ netip.Addr) {
+	remove := c.addHandler(func(msg *dns.Msg, _ netip.AddrPort) {
 		for _, rr := range append(msg.Answer, msg.Extra...) {
 			if ptr, ok := rr.(*dns.PTR); ok && equalName(ptr.Hdr.Name, reverse) {
 				select {

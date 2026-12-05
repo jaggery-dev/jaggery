@@ -170,7 +170,7 @@ func TestWatchClaimsReportsOtherAddressesForTheNames(t *testing.T) {
 		aliasResponse("ai.local.", rogue, nil, aliasTTL),      // the claim
 	} {
 		for _, h := range c.handlerList() {
-			h(msg, rogue[0])
+			h(msg, netip.AddrPortFrom(rogue[0], Port))
 		}
 	}
 	select {
