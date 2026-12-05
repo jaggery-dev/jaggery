@@ -10,9 +10,11 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -89,6 +91,7 @@ func doctor() error {
 	}
 	add(checkWeb())
 	add(checkNameClaims(loadHouse()))
+	add(checkHolderHears(id, loadHouse(), usable))
 
 	snap := loadHouse()
 	add(checkInbound(snap))
@@ -206,6 +209,97 @@ func checkMulticast(id *identity.Identity, store *home.Store, usable []netif.Int
 		return checkResult{"multicast", warn, fmt.Sprintf("%d of %d approved machines answered", len(found), approved), "the others may be asleep or off"}
 	}
 	return checkResult{"multicast", pass, fmt.Sprintf("%d of %d approved machines answered", len(found), approved), ""}
+}
+
+// nameAsker asks the network who answers: the discovery session, or a fake
+// in tests.
+type nameAsker interface {
+	WhoAnswers(ctx context.Context, name string, timeout time.Duration) ([]netip.Addr, error)
+	AnyoneAnswers(ctx context.Context, timeout time.Duration) ([]netip.Addr, error)
+}
+
+const (
+	// holderAsks is how many times the holder is asked, and holderMustAnswer
+	// how many answers prove it hears: one could be its routine
+	// announcement (every 15 s) landing in the window by chance; two can't.
+	holderAsks       = 3
+	holderMustAnswer = 2
+	holderWait       = 500 * time.Millisecond
+)
+
+// checkHolderHears asks for jaggery.local the way a phone does and checks the
+// name holder answers. A holder that can send but not receive (seen with a
+// Raspberry Pi on mesh Wi-Fi) still announces the names, so they resolve on
+// machines that heard an announcement, while a phone asking afresh gets no
+// answer and gives up.
+func checkHolderHears(id *identity.Identity, snap house.Snapshot, usable []netif.Interface) checkResult {
+	if len(usable) == 0 {
+		return checkResult{"name lookups", fail, "can't check: no network here", ""}
+	}
+	session, err := discovery.Open(usable)
+	if err != nil {
+		return checkResult{"name lookups", fail, "can't check: " + err.Error(), ""}
+	}
+	defer session.Close()
+	var own []netip.Addr
+	for _, iface := range usable {
+		own = append(own, iface.Addrs...)
+	}
+	return holderHears(context.Background(), id.ID, snap, session, own)
+}
+
+func holderHears(ctx context.Context, self string, snap house.Snapshot, ask nameAsker, own []netip.Addr) checkResult {
+	const name = "name lookups"
+	holderID := snap.NameHolder()
+	var holder house.Machine
+	for _, m := range snap.All() {
+		if m.MachineID == holderID {
+			holder = m
+		}
+	}
+	switch {
+	case holderID == "" || holder.MachineID == "":
+		return checkResult{name, warn, "can't check: no machine holds the names yet", "start the agent: `jag up`"}
+	case holderID == self:
+		return checkResult{name, pass, "this machine answers for the names; `jag doctor` on another machine checks it hears lookups", ""}
+	}
+
+	answered := 0
+	for i := 0; i < holderAsks; i++ {
+		from, err := ask.WhoAnswers(ctx, "jaggery.local", holderWait)
+		if err != nil {
+			return checkResult{name, warn, "can't check: " + err.Error(), ""}
+		}
+		if overlaps(from, holder.Addrs) {
+			answered++
+		}
+	}
+	if answered >= holderMustAnswer {
+		return checkResult{name, pass, holder.Name + " answers lookups for jaggery.local", ""}
+	}
+
+	// Before blaming the holder, check anything at all answers this
+	// machine: if nothing does, the problem is here, and the multicast
+	// check says so.
+	others, err := ask.AnyoneAnswers(ctx, time.Second)
+	if err != nil {
+		return checkResult{name, warn, "can't check: " + err.Error(), ""}
+	}
+	others = without(others, own)
+	if len(others) == 0 {
+		return checkResult{name, warn, "can't check: no device on the network answered this machine", "see the multicast check above"}
+	}
+	return checkResult{name, fail,
+		fmt.Sprintf("%s doesn't hear lookups from other devices (%d other device(s) answered), so phones may not find jaggery.local", holder.Name, len(others)),
+		fmt.Sprintf("connect %s to the router by cable, or reconnect its Wi-Fi; on %s, `sudo tcpdump -ni <interface> udp port 5353` should show other devices asking", holder.Name, holder.Name)}
+}
+
+func overlaps(a, b []netip.Addr) bool {
+	return slices.ContainsFunc(a, func(x netip.Addr) bool { return slices.Contains(b, x) })
+}
+
+func without(addrs, drop []netip.Addr) []netip.Addr {
+	return slices.DeleteFunc(slices.Clone(addrs), func(a netip.Addr) bool { return slices.Contains(drop, a) })
 }
 
 // checkResolves asks the system resolver, which is what browsers and apps

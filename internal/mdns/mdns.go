@@ -415,6 +415,51 @@ func trimInstance(name, typeFQDN string) string {
 	return canonical
 }
 
+// Responders asks the network about name and returns the addresses that
+// answered within timeout: each device whose response carried a record for
+// name. Some of them may have been announcing anyway rather than answering.
+func (c *Conn) Responders(ctx context.Context, name string, qtype uint16, timeout time.Duration) ([]netip.Addr, error) {
+	name = dns.Fqdn(name)
+	var (
+		mu   sync.Mutex
+		seen []netip.Addr
+	)
+	remove := c.addHandler(func(msg *dns.Msg, from netip.Addr) {
+		if !msg.Response || !from.IsValid() {
+			return
+		}
+		for _, rr := range append(msg.Answer, msg.Extra...) {
+			if equalName(rr.Header().Name, name) {
+				mu.Lock()
+				if !containsAddr(seen, from) {
+					seen = append(seen, from)
+				}
+				mu.Unlock()
+				return
+			}
+		}
+	})
+	defer remove()
+
+	question := new(dns.Msg)
+	question.SetQuestion(name, qtype)
+	question.Id = 0
+	question.RecursionDesired = false
+	if err := c.send(question); err != nil {
+		return nil, err
+	}
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-timer.C:
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	return append([]netip.Addr(nil), seen...), nil
+}
+
 // LookupAddr asks the network which .local name holds addr (a reverse PTR
 // query), the way phones and laptops name themselves. Empty when nothing
 // answers before the timeout.
