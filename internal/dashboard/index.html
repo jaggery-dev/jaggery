@@ -278,6 +278,15 @@
   .facts-list li span { flex: 1; min-width: 0; }
   .mem-add { display: flex; gap: 8px; margin-bottom: 12px; }
   .memory .note { font-size: 14px; color: var(--ink-3); margin: 10px 0 0; }
+  .thread-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 10px; }
+  .thread-head h2 { font-size: 24px; font-weight: 800; margin: 0; overflow-wrap: anywhere; }
+  .thread-head .phone { display: none; }
+  .thread-list { max-height: 50vh; overflow-y: auto; }
+  .thread-list li { padding: 0; }
+  .thread-list button { display: block; width: 100%; text-align: left; font: 15px/1.35 var(--font); color: var(--ink); background: none; border: 0; border-radius: var(--r-control); padding: 8px 12px; cursor: pointer; overflow-wrap: anywhere; }
+  .thread-list button:hover { background: var(--pan-2); }
+  .thread-list li.on { background: var(--pan-2); box-shadow: inset 3px 0 0 var(--gold); }
+  .thread-list .muted { display: block; font-size: 13px; margin-top: 2px; }
 
   .foot { padding: 0 var(--page) 40px; font-size: 14px; color: var(--ink-3); }
 
@@ -286,6 +295,7 @@
   @media (max-width: 1100px) {
     .side-layout, .split, .chat { grid-template-columns: minmax(0, 1fr); }
     .memory { position: static; }
+    .thread-head .phone { display: inline; }
   }
   @media (max-width: 720px) {
     :root { --page: 20px; }
@@ -847,9 +857,11 @@ function firstRunView(self) {
 }
 
 // ---- The house chat ----
-// One conversation the house shares, on whichever machine holds it; this
-// page's agent forwards there. The view is a fixed shell that the poll never
-// redraws, so typing survives it; chatRender fills it in.
+// Threads the house shares, on whichever machine holds the chat; this page's
+// agent forwards there. The view is a fixed shell that the poll never
+// redraws, so typing survives it; chatRender fills it in. #/chat/<id> opens a
+// thread, #/chat/new a new one; #/chat the one this browser was last on, else
+// the most recently used.
 
 const CHAT = "/v1/house-chat/";
 let chat = null;          // the last /v1/house-chat/state
@@ -857,27 +869,36 @@ let chatOwn = null;       // this page's answer while it streams: { text, model 
 let chatTimer = null;
 let chatMsg = { text: "", risk: false };
 let chatDrawn = "";
+let chatID = "";          // the thread in view: an id, "new", or "" for the most recent
+let chatFound = null;     // threads found by the search box, or null for all
+let chatQuery = "", chatQueryTimer = null;
 
 function chatView() {
-  return `<div class="title"><h1>Chat</h1><p class="lead">One conversation for the whole house, with a model from the house unless you pick another.</p></div>
+  return `<div class="title"><h1>Chat</h1><p class="lead">Threads the whole house shares, each with a model from the house unless you pick another.</p></div>
     <div class="chat" id="chat-root">
       <section aria-label="Conversation">
+        <div class="thread-head"><h2 id="chat-title">New thread</h2><button class="link-btn" type="button" id="chat-rename">Rename</button><button class="link-btn phone" type="button" id="chat-all">All threads</button></div>
         <div class="chat-bar"><label class="sr" for="chat-model">Model</label><select id="chat-model"></select><span class="ctx" id="chat-ctx"></span>
-          <span class="end"><button class="btn" type="button" id="chat-save">Save</button><button class="btn" type="button" id="chat-clear">Clear</button></span></div>
-        <p class="notice">Everyone on this network can read this conversation and its memory.<span id="chat-reads"></span></p>
+          <span class="end"><button class="btn" type="button" id="chat-new">New thread</button><button class="btn" type="button" id="chat-save">Save</button><button class="btn" type="button" id="chat-clear">Delete</button></span></div>
+        <p class="notice">Everyone on this network can read every thread and the memory.<span id="chat-reads"></span></p>
         <div class="turns" id="chat-turns" aria-live="polite"></div>
         <form class="compose" id="chat-form"><label class="sr" for="chat-text">Message</label>
           <textarea id="chat-text" rows="2" placeholder="Ask the house's model" maxlength="32768"></textarea>
           <button class="btn primary" type="submit" id="chat-send">Send</button></form>
         <div class="chat-msg" id="chat-msg" role="status"></div>
       </section>
-      <aside class="memory" aria-label="Memory">
-        <h2>Memory</h2><p class="muted" id="mem-size" style="margin:0"></p>
+      <aside class="memory" aria-label="Threads and memory">
+        <h2 id="threads-h">Threads</h2>
+        <form class="mem-add" id="thread-find" role="search"><label class="sr" for="thread-q">Find a thread</label>
+          <input id="thread-q" type="search" maxlength="200" placeholder="Find a thread by its words"></form>
+        <p class="muted" id="thread-count" style="margin:0"></p>
+        <ul class="facts-list thread-list" id="thread-list"></ul>
+        <h2 style="margin-top:28px">Memory</h2><p class="muted" id="mem-size" style="margin:0"></p>
         <ul class="facts-list" id="mem-list"></ul>
         <form class="mem-add" id="mem-form"><label class="sr" for="mem-text">A fact to remember</label>
           <input id="mem-text" maxlength="500" placeholder="A fact for every answer"><button class="btn" type="submit">Add</button></form>
         <button class="btn ghost" type="button" id="mem-clear">Clear memory</button>
-        <p class="note">Every request includes these facts. Clearing deletes them from disk. Requests to hosted models stay in <code>jag outbound</code> for 30 days.</p>
+        <p class="note">Every request, in every thread, includes these facts. Clearing deletes them from disk. Requests to hosted models stay in <code>jag outbound</code> for 30 days.</p>
         <p class="note" id="mem-share"></p>
         <div id="chat-folder"></div>
         <h2 style="margin-top:28px">Skills</h2>
@@ -901,13 +922,31 @@ function chatSay(text, risk) {
   if (el) { el.textContent = chatMsg.text; el.classList.toggle("risk", chatMsg.risk); }
 }
 
+// chatOpen shows a thread: an id, "new", or "" for the most recent.
+function chatOpen(id) {
+  location.hash = "#/chat" + (id ? "/" + id : "");
+}
+
+// chatHere notes the thread in view without redrawing the tab.
+function chatHere(id) {
+  chatID = id;
+  try { id && id !== "new" ? localStorage.setItem("chat-thread", id) : localStorage.removeItem("chat-thread"); } catch (e) {}
+  const want = "#/chat" + (id ? "/" + id : "");
+  if (location.hash !== want) history.replaceState(null, "", want);
+}
+
 async function chatRefresh() {
   if (!document.getElementById("chat-root")) { clearTimeout(chatTimer); chatTimer = null; return; }
   try {
-    const r = await fetch(CHAT + "state", { cache: "no-store" });
+    const asked = chatID;
+    const r = await fetch(CHAT + "state?thread=" + encodeURIComponent(asked), { cache: "no-store" });
     const out = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(out.error || `the chat answered ${r.status}`);
+    if (asked !== chatID) return; // another thread was opened meanwhile
     chat = out;
+    if (out.thread_gone) { chatHere(""); chatSay("That thread was deleted: showing the most recent one."); return chatRefresh(); }
+    if (asked === "" && out.thread) chatHere(out.thread.id);
+    if (asked === "" && !out.thread) chatID = "new";
     if (chatMsg.risk && chatMsg.text.startsWith("Can't reach")) chatSay("");
   } catch (e) {
     chatSay("Can't reach the chat: " + e.message, true);
@@ -917,29 +956,68 @@ async function chatRefresh() {
   chatTimer = setTimeout(chatRefresh, chat && (chat.busy || chat.compacting) ? 1500 : 5000);
 }
 
+// chatFind lists the threads with every word typed in their title or turns.
+async function chatFind() {
+  const q = chatQuery.trim();
+  if (!q) { chatFound = null; chatRender(); return; }
+  try {
+    const r = await fetch(CHAT + "threads?q=" + encodeURIComponent(q), { cache: "no-store" });
+    const out = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(out.error || `the chat answered ${r.status}`);
+    if (q === chatQuery.trim()) { chatFound = out.threads; chatRender(); }
+  } catch (e) { chatSay(e.message, true); }
+}
+
 function chatMount() {
   chatDrawn = "";
+  chat = null;
   const $ = id => document.getElementById(id);
+  const fromHash = (location.hash.match(/^#\/chat\/([0-9a-f-]+|new)$/) || [])[1];
+  let last = "";
+  try { last = localStorage.getItem("chat-thread") || ""; } catch (e) {}
+  chatID = fromHash || last;
+  $("thread-q").value = chatQuery;
+  $("thread-q").addEventListener("input", ev => {
+    chatQuery = ev.target.value;
+    clearTimeout(chatQueryTimer);
+    chatQueryTimer = setTimeout(chatFind, 250);
+  });
+  $("thread-find").addEventListener("submit", ev => { ev.preventDefault(); chatFind(); });
+  $("chat-new").addEventListener("click", () => chatOpen("new"));
+  $("chat-all").addEventListener("click", () => $("threads-h").scrollIntoView());
+  $("chat-rename").addEventListener("click", async () => {
+    if (!chat || !chat.thread) return;
+    const title = prompt("A new title for this thread", chat.thread.title);
+    if (title === null) return;
+    try { await chatCall("rename", { thread: chat.thread.id, title }); chatSay(""); } catch (e) { chatSay(e.message, true); }
+    chatRefresh();
+  });
   $("chat-form").addEventListener("submit", ev => { ev.preventDefault(); chatOwn ? chatStop() : chatSend(); });
   $("chat-text").addEventListener("keydown", ev => {
     if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); if (!chatOwn) chatSend(); }
   });
   $("chat-model").addEventListener("change", async ev => {
-    try { await chatCall("model", { model: ev.target.value }); chatSay(""); } catch (e) { chatSay(e.message, true); }
+    try { await chatCall("model", { thread: chat && chat.thread ? chat.thread.id : "new", model: ev.target.value }); chatSay(""); } catch (e) { chatSay(e.message, true); }
     chatRefresh();
   });
   $("chat-save").addEventListener("click", async () => {
-    try { const out = await chatCall("save"); chatSay(`Saved as ${out.file} in the chat folder.`); } catch (e) { chatSay(e.message, true); }
+    if (!chat || !chat.thread) return;
+    try { const out = await chatCall("save", { thread: chat.thread.id }); chatSay(`Saved as ${out.file} in the chat folder.`); } catch (e) { chatSay(e.message, true); }
   });
   $("chat-clear").addEventListener("click", async () => {
-    if (!confirm("Clear the conversation for everyone? It is deleted from disk. Press Save first to keep a copy.")) return;
-    try { await chatCall("clear"); chatSay("Cleared."); } catch (e) { chatSay(e.message, true); }
-    chatRefresh();
+    if (!chat || !chat.thread) return;
+    if (!confirm(`Delete "${chat.thread.title}" for everyone? It is deleted from disk. Press Save first to keep a copy.`)) return;
+    try {
+      await chatCall("delete", { thread: chat.thread.id });
+      chatSay("Deleted.");
+      try { localStorage.removeItem("chat-thread"); } catch (e) {}
+      chatOpen("");
+    } catch (e) { chatSay(e.message, true); }
   });
   $("mem-form").addEventListener("submit", async ev => {
     ev.preventDefault();
     const input = $("mem-text");
-    try { await chatCall("memory/add", { text: input.value }); input.value = ""; chatSay(""); } catch (e) { chatSay(e.message, true); }
+    try { await chatCall("memory/add", { thread: chat && chat.thread ? chat.thread.id : "", text: input.value }); input.value = ""; chatSay(""); } catch (e) { chatSay(e.message, true); }
     chatRefresh();
   });
   $("mem-clear").addEventListener("click", async () => {
@@ -948,6 +1026,8 @@ function chatMount() {
     chatRefresh();
   });
   $("chat-root").addEventListener("click", async ev => {
+    const open = ev.target.closest("[data-thread]");
+    if (open) { chatOpen(open.dataset.thread); return; }
     const del = ev.target.closest("[data-forget]");
     if (del) {
       try { await chatCall("memory/delete", { fact: del.dataset.forget }); chatSay(""); } catch (e) { chatSay(e.message, true); }
@@ -979,6 +1059,21 @@ function chatRender() {
   const $ = id => document.getElementById(id);
   if (!$("chat-root") || !chat) return;
 
+  // The thread in view, and the list.
+  const th = chat.thread;
+  $("chat-title").textContent = th ? th.title : "New thread";
+  $("chat-rename").hidden = $("chat-save").hidden = $("chat-clear").hidden = !th;
+  $("chat-new").hidden = !th;
+  const answering = chat.answering || [];
+  const shown = chatFound || chat.threads;
+  const item = t => `<li${th && t.id === th.id ? ' class="on" aria-current="true"' : ""}><button type="button" data-thread="${esc(t.id)}"><b>${esc(t.title)}</b>` +
+    `<span class="muted">${esc(t.model || "default model")} · ${esc(when(t.updated))} · ${t.turns} ${plural(t.turns, "turn", "turns")}${answering.includes(t.id) ? " · answering" : ""}</span></button></li>`;
+  const tl = shown.map(item).join("");
+  if ($("thread-list").innerHTML !== tl) $("thread-list").innerHTML = tl;
+  $("thread-count").textContent = chatFound
+    ? (chatFound.length ? `${word(chatFound.length)} found` : "No thread has those words.")
+    : (chat.threads.length ? "" : "None yet. What you send starts the first.");
+
   const sel = $("chat-model");
   const house = chat.models.filter(m => !m.hosted), out = chat.models.filter(m => m.hosted);
   const opt = m => `<option value="${esc(m.id)}"${m.id === chat.model ? " selected" : ""}>${esc(m.id)}${m.loaded ? " · loaded" : ""}</option>`;
@@ -999,7 +1094,7 @@ function chatRender() {
   const seen = chat.seen_from || 0;
   const html = turns.length
     ? turns.map((t, i) => (i === seen && seen > 0 ? `<div class="summary-line">Above this line the model sees a summary${chat.compacting ? " (being written)" : ""}</div>` : "") + chatTurn(t, i)).join("")
-    : `<p class="empty">Nothing said yet. Ask anything: everyone at home sees the same conversation.</p>`;
+    : `<p class="empty">Nothing said yet. Ask anything: what you send starts this thread, and everyone at home can see it.</p>`;
   const list = $("chat-turns");
   if (html !== chatDrawn) {
     const atEnd = window.innerHeight + window.scrollY >= document.body.scrollHeight - 80;
@@ -1010,7 +1105,7 @@ function chatRender() {
   const sending = !!chatOwn;
   $("chat-send").textContent = sending ? "Stop" : "Send";
   $("chat-send").disabled = !sending && !!chat.busy;
-  if (chat.busy && !sending) chatSay("Someone else is asking: wait for the answer.");
+  if (chat.busy && !sending) chatSay("Someone else is asking in this thread: wait for the answer, or start a new thread.");
   else if (!chat.busy && chatMsg.text.startsWith("Someone else")) chatSay("");
 
   // Skills, from files with "skills" in their names in the shares.
@@ -1052,7 +1147,8 @@ async function chatSend() {
   input.value = "";
   chatRender();
   try {
-    const r = await fetch(CHAT + "send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+    const body = chat && chat.thread ? { thread: chat.thread.id, text } : { new: true, model: chat && chat.model || "", text };
+    const r = await fetch(CHAT + "send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     if (!r.ok) {
       const out = await r.json().catch(() => ({}));
       throw new Error(out.error || `the chat answered ${r.status}`);
@@ -1067,7 +1163,7 @@ async function chatSend() {
       while ((cut = buf.indexOf("\n\n")) >= 0) {
         const block = buf.slice(0, cut); buf = buf.slice(cut + 2);
         const ev = (block.match(/^event: (.*)$/m) || [])[1], data = JSON.parse((block.match(/^data: (.*)$/m) || [, "{}"])[1]);
-        if (ev === "start") chatOwn.model = data.model;
+        if (ev === "start") { chatOwn.model = data.model; if (data.thread && chatID !== data.thread.id) chatHere(data.thread.id); }
         if (ev === "delta") { chatOwn.text += data.text; chatRender(); }
         if (ev === "tool") { chatOwn.looked.push(data.looked); chatRender(); }
         if (ev === "error") chatSay(data.error, true);
@@ -1082,7 +1178,7 @@ async function chatSend() {
 }
 
 async function chatStop() {
-  try { await chatCall("stop"); } catch (e) { chatSay(e.message, true); }
+  try { await chatCall("stop", { thread: chatID }); } catch (e) { chatSay(e.message, true); }
 }
 
 // ---- Routing and drawing ----

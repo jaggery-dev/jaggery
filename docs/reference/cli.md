@@ -279,11 +279,11 @@ machine. jag agent log shows each call.
 usage: jag chat          where the house chat lives, and what it holds
        jag chat here     move the house chat to this machine
 
-The house chat is on the page at jaggery.local: one conversation the whole
-house shares, and memory the house can see, delete and clear. It lives on one
-machine, the name holder when first used. jag chat here copies the
-conversation, memory and saved chats from that machine to this one; the old
-machine then deletes its copy.
+The house chat is on the page at jaggery.local: threads the whole house
+shares, each with its own model or agent, and memory the house can see,
+delete and clear. It lives on one machine, the name holder when first used.
+jag chat here copies the threads, memory and saved chats from that machine to
+this one; the old machine then deletes its copy.
 
 The chat folder holds memory.md and the saved chats as plain files. Lend it to
 the house's agents with jag share add <folder> --name chat (read-only is

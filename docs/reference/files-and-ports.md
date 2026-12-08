@@ -28,7 +28,7 @@ AI runtimes the agent looks for on its own machine: Ollama 11434, LM Studio 1234
 | `mcp.json` | MCP servers added on this machine, with the tool list kept when each was added | No: `jag mcp` |
 | `mcp-<name>.headers` | A server's headers, such as an API key, readable only by you | No: `jag mcp add` |
 | `apps.json` | Apps and links added to the page from this machine, and the names given to its apps | No: `jag apps` |
-| `chat-conversation.json`, `chat-home.json` | The house chat's conversation and its summary, and that it lives here | No: the Chat tab, `jag chat` |
+| `chat-threads/`, `chat-settings.json`, `chat-home.json` | The house chat's threads, each with its summary, one file each; the model new threads start with and what was learnt about each model's tokens; and that the chat lives here. (`chat-conversation.json`, the one conversation from before threads, becomes the first thread on the first start.) | No: the Chat tab, `jag chat` |
 | `chat/` | The house chat's `memory.md` and saved chats; the one folder here that can be lent | **Yes**: [how-to](../how-to/house-chat.md#the-chat-folder) |
 | `files/` | Shared-folder access log, a file per day (30 days) | No: `jag files log` |
 | `activity/` | Model requests, a file per day (30 days) | No: `jag activity` |

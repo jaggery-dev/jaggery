@@ -210,29 +210,6 @@ func TestMemoryFile(t *testing.T) {
 	}
 }
 
-func TestConversationFile(t *testing.T) {
-	dir := t.TempDir()
-	c := Conversation{Model: "qwen3:4b", Turns: turns(2, 10), Summary: "s", Summarised: 1, Ratios: map[string]float64{"qwen3:4b": 2.8}}
-	if err := SaveConversation(dir, c); err != nil {
-		t.Fatal(err)
-	}
-	got, err := LoadConversation(dir)
-	if err != nil || got.Model != "qwen3:4b" || len(got.Turns) != 2 || got.Summarised != 1 {
-		t.Fatalf("got %+v %v", got, err)
-	}
-	if err := ClearConversation(dir, got); err != nil {
-		t.Fatal(err)
-	}
-	got, _ = LoadConversation(dir)
-	if len(got.Turns) != 0 || got.Summary != "" || got.Model != "qwen3:4b" || got.Ratios["qwen3:4b"] != 2.8 {
-		t.Errorf("after clearing: %+v", got)
-	}
-	raw, _ := os.ReadFile(filepath.Join(dir, StateFile))
-	if strings.Contains(string(raw), "word") {
-		t.Errorf("cleared turns still on disk: %s", raw)
-	}
-}
-
 func TestSaveChat(t *testing.T) {
 	folder := t.TempDir()
 	now := time.Date(2026, 11, 22, 15, 30, 0, 0, time.UTC)

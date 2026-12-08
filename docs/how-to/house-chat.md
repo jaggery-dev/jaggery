@@ -1,16 +1,25 @@
 # Chat with the house's models
 
-The Chat tab on the page (`jaggery.local`) is one conversation for the whole house. It uses a model from the house unless someone picks another, and nothing needs setting up. For more than one conversation, files or tools, install a chat app such as Open WebUI and point it at `ai.local`.
+The Chat tab on the page (`jaggery.local`) keeps threads for the whole house: as many conversations as you like, each with its own model. It uses a model from the house unless someone picks another, and nothing needs setting up. For file uploads, images or accounts, install a chat app such as Open WebUI and point it at `ai.local`.
 
-**Everyone on the home network can read the conversation and its memory.** There are no accounts. Don't put anything in it you wouldn't say in the kitchen.
+**Everyone on the home network can read every thread and the memory.** There are no accounts. Don't put anything in it you wouldn't say in the kitchen.
+
+## Threads
+
+- **New thread** starts an empty one with the model in the picker. What you send first becomes its title; **Rename** changes it.
+- The **Threads** list shows every thread, most recently used first, with its model, when it was last used and how many turns it has. Type in **Find a thread** to list only the threads with all those words in their title or turns.
+- Each device opens the thread it was last on. A thread's address, `jaggery.local/#/chat/<id>`, opens it on any device.
+- One question at a time in each thread. Someone asking in another thread is answered at the same time.
+- **Delete** deletes the thread from disk for everyone; press **Save** first to keep a copy.
+- Threads are never deleted by themselves.
 
 ## Models and context
 
 - The default model is one from the house: one already loaded if there is one, the smallest otherwise. The model list on the tab shows every approved model, then any hosted models under "Leaves the house".
-- The model choice is the house's, not a device's: picking one changes it for everyone.
+- Each thread keeps its own model, and you can change it at any point in the thread. Picking one also makes it the model new threads start with. It is the house's choice, not a device's.
 - Each request is fitted to the context the model really runs with, as its runtime reports it (`jag models` shows it, for example `loaded, 8k context`). A model that isn't loaded is planned at 4k until its runtime says. For hosted models, list each model's context in `providers.json` ([hosted models](hosted-models.md)).
-- When the conversation gets too long for the model, the oldest turns are summarised after an answer, while you read. The tab still shows every turn; a dashed line marks where the model starts seeing only the summary.
-- One question at a time. Someone asking from another device sees the answer being written. Stop ends the answer from any device, and keeps what was written so far.
+- When a thread gets too long for the model, its oldest turns are summarised after an answer, while you read. The tab still shows every turn; a dashed line marks where the model starts seeing only the summary.
+- Someone looking at the same thread from another device sees the answer being written. Stop ends the answer from any device, and keeps what was written so far.
 
 ## Reading the shared folders
 
@@ -20,7 +29,7 @@ When the house shares folders ([shared folders](share-folders.md)), the chat's m
 - Only models from the house that can call tools, with at least an 8k context, read the folders. The tab says so when the model in use can. Hosted models can't, so the house's files don't leave it through the chat.
 - Everyone on the network can ask the chat about anything in the shares, and see the answers. Only share folders the whole house may read.
 - A file too long for the model's context is cut, and the answer is told so.
-- Small models look more reliably when a question names the share ("in the recipes share, …"). A wrong answer stays in the conversation and a small model may repeat it: clear the conversation if it keeps refusing.
+- Small models look more reliably when a question names the share ("in the recipes share, …"). A wrong answer stays in the thread and a small model may repeat it: start a new thread if it keeps refusing.
 
 ## Skills
 
@@ -65,7 +74,7 @@ A skill can keep a file: a shopping list, a to-do list, a diary. Write it in the
 
 ## Memory
 
-Memory is a list of short facts that goes into every request, such as "Alex is vegetarian" or "The house is in Leeds".
+Memory is a list of short facts that goes into every request, in every thread, such as "Alex is vegetarian" or "The house is in Leeds".
 
 - Add a fact in the Memory panel, or press **Remember** on a message and edit it down to one fact.
 - Delete a fact with its **Delete** button, or all of them with **Clear memory**.
@@ -74,7 +83,7 @@ Memory is a list of short facts that goes into every request, such as "Alex is v
 
 ## Saved chats
 
-**Save** writes the conversation so far to a Markdown file in the chat folder. **Clear** deletes the conversation from disk for everyone; save first to keep a copy. The page has no list of past chats: they are files.
+**Save** writes the thread so far to a Markdown file in the chat folder, for people and agents to read. Saved chats are files, not threads: the Threads list doesn't show them.
 
 ## The chat folder
 
@@ -102,8 +111,8 @@ It is the one folder inside the state directory that can be lent. Keep it read-o
 The chat lives on one machine: the name holder when it is first used. Every machine's page reaches it there. If that machine is off, the tab says so.
 
 ```sh
-jag chat          # where it lives, its model, turns, memory and folder
+jag chat          # where it lives, its threads, memory and folder
 jag chat here     # move it to this machine
 ```
 
-`jag chat here` copies the conversation, memory and saved chats to this machine; the old machine then deletes its copy. If the old folder was shared, lend the new one.
+`jag chat here` copies the threads, memory and saved chats to this machine; the old machine then deletes its copy. If the old folder was shared, lend the new one.
