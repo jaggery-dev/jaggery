@@ -16,7 +16,7 @@ import (
 func TestParseVLLMModels(t *testing.T) {
 	vllm := []byte(`{"object":"list","data":[{"id":"Qwen/Qwen3-8B","object":"model","created":1761500000,"owned_by":"vllm","root":"Qwen/Qwen3-8B","max_model_len":32768}]}`)
 	models, ok := parseVLLMModels(vllm)
-	if !ok || len(models) != 1 || models[0].Name != "Qwen/Qwen3-8B" {
+	if !ok || len(models) != 1 || models[0].Name != "Qwen/Qwen3-8B" || models[0].ContextTokens != 32768 {
 		t.Fatalf("vLLM's list: got %+v, %v", models, ok)
 	}
 	// Another OpenAI-compatible server on 8000 is not vLLM.

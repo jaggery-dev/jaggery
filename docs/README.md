@@ -15,6 +15,7 @@ One task per page.
 
 - [Use `ai.local` from an app](how-to/use-ai-local.md)
 - [Approve the models the house may use](how-to/approve-models.md)
+- [Chat with the house's models](how-to/house-chat.md) on the page, with memory the house can see and clear
 - [Lend a folder to models and agents](how-to/share-folders.md)
 - [Give the house a ready-made agent](how-to/house-agents.md)
 - [Put your own apps and links on the page](how-to/add-apps.md)

@@ -127,6 +127,10 @@ type Report struct {
 	// Laptop: the machine runs on a battery, so it sleeps and leaves. It
 	// should never answer for the house's shared names if anything else can.
 	Laptop bool `json:"laptop,omitempty"`
+	// ChatSince: the house chat lives on this machine, since then. Set by
+	// the running agent; the newest claim in the house wins
+	// (tech-specs/house-chat.md).
+	ChatSince *time.Time `json:"chat_since,omitempty"`
 	// ServesWeb: the agent holds port 80, so http://jaggery.local works
 	// without a port. Set by the running agent.
 	ServesWeb   bool      `json:"serves_web,omitempty"`

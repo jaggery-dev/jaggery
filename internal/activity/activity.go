@@ -179,6 +179,7 @@ func Merge(lists ...[]Entry) []Entry {
 func AppName(userAgent string) string {
 	ua := strings.ToLower(userAgent)
 	known := []struct{ marker, name string }{
+		{"jaggery-chat", "house chat"},
 		{"open-webui", "Open WebUI"},
 		{"openwebui", "Open WebUI"},
 		{"goose", "Goose"},

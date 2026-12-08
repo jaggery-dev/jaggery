@@ -20,6 +20,7 @@ Most files open with a **Status** line: read it first.
 | [app-names.md](app-names.md) | Short names for the house's apps, like `chat.local`, answered and forwarded by the name holder (track W) |
 | [shared-folders.md](shared-folders.md) | Folders lent to models and agents through `ai.local/mcp` (track S) |
 | [house-agents.md](house-agents.md) | Agents for the house from Claude Code agent files and Agent Skills: a model, skills and MCP tools, offered on `ai.local` as `agent/<name>` (track M, proposed) |
+| [house-chat.md](house-chat.md) | A chat for the whole house on the page, fitted to each model's real context, with memory the house can see and clear (track C, proposed) |
 | [security-local.md](security-local.md) | Review of hostile web pages, devices and programs against a house: what stops them, what is left. Re-run when trust changes. |
 | [agent-friendly.md](agent-friendly.md) | Making Jaggery easy to operate and to contribute to through AI agents: AGENTS.md, a skill, `--json`, a contribution policy |
 | [licensing.md](licensing.md) | Licence, DCO vs CLA, and protecting the name. Decided: Apache-2.0 + DCO + trademark policy. |

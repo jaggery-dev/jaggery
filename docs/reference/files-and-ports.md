@@ -26,6 +26,8 @@ AI runtimes the agent looks for on its own machine: Ollama 11434, LM Studio 1234
 | `shares.json` | Folders this machine lends | No: `jag share` |
 | `agents.json` | Agents added on this machine, and what each file asked for when added | No: `jag agent` |
 | `apps.json` | Apps and links added to the page from this machine, and the names given to its apps | No: `jag apps` |
+| `chat-conversation.json`, `chat-home.json` | The house chat's conversation and its summary, and that it lives here | No: the Chat tab, `jag chat` |
+| `chat/` | The house chat's `memory.md` and saved chats; the one folder here that can be lent | **Yes**: [how-to](../how-to/house-chat.md#the-chat-folder) |
 | `files/` | Shared-folder access log, a file per day (30 days) | No: `jag files log` |
 | `activity/` | Model requests, a file per day (30 days) | No: `jag activity` |
 | `runtimes.json` | AI runtimes on ports other than their defaults | **Yes**: [how-to](../how-to/use-ai-local.md#a-runtime-on-another-port) |

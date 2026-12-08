@@ -34,18 +34,24 @@ func TestLoad(t *testing.T) {
 		t.Fatalf("max output %d", c.Providers[0].MaxOutputTokens)
 	}
 	for name, bad := range map[string]string{
-		"no cap":       strings.Replace(goodProvider, `"cap_usd":2`, `"cap_usd":0`, 1),
-		"plain http":   strings.Replace(goodProvider, "https://api.anthropic.com", "http://api.anthropic.com", 1),
-		"no models":    strings.Replace(goodProvider, `["claude-haiku-4-5"]`, `[]`, 1),
-		"no price":     strings.Replace(goodProvider, `"input_per_mtok":1`, `"input_per_mtok":0`, 1),
-		"slash name":   strings.Replace(goodProvider, `"anthropic"`, `"a/b"`, 1),
-		"named agent":  strings.Replace(goodProvider, `"anthropic"`, `"agent"`, 1),
-		"listed twice": goodProvider + `,` + goodProvider,
+		"no cap":                          strings.Replace(goodProvider, `"cap_usd":2`, `"cap_usd":0`, 1),
+		"plain http":                      strings.Replace(goodProvider, "https://api.anthropic.com", "http://api.anthropic.com", 1),
+		"no models":                       strings.Replace(goodProvider, `["claude-haiku-4-5"]`, `[]`, 1),
+		"no price":                        strings.Replace(goodProvider, `"input_per_mtok":1`, `"input_per_mtok":0`, 1),
+		"slash name":                      strings.Replace(goodProvider, `"anthropic"`, `"a/b"`, 1),
+		"named agent":                     strings.Replace(goodProvider, `"anthropic"`, `"agent"`, 1),
+		"listed twice":                    goodProvider + `,` + goodProvider,
+		"context for a model not allowed": strings.Replace(goodProvider, `"cap_usd":2`, `"cap_usd":2,"context":{"other":1000}`, 1),
+		"context of 0":                    strings.Replace(goodProvider, `"cap_usd":2`, `"cap_usd":2,"context":{"claude-haiku-4-5":0}`, 1),
 	} {
 		writeConfig(t, dir, `{"providers":[`+bad+`]}`)
 		if _, err := Load(dir); err == nil {
 			t.Errorf("%s: loaded", name)
 		}
+	}
+	writeConfig(t, dir, `{"providers":[`+strings.Replace(goodProvider, `"cap_usd":2`, `"cap_usd":2,"context":{"claude-haiku-4-5":200000}`, 1)+`]}`)
+	if c, err := Load(dir); err != nil || c.Providers[0].Context["claude-haiku-4-5"] != 200000 {
+		t.Fatalf("context: %v %v", c, err)
 	}
 	// A vendor's proxy on this machine may be plain HTTP.
 	writeConfig(t, dir, `{"providers":[`+strings.Replace(goodProvider, "https://api.anthropic.com/v1", "http://127.0.0.1:3301/v1", 1)+`]}`)

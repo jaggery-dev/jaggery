@@ -26,6 +26,7 @@ usage:
   jag share           folders this machine lends to models and agents (jag share add <folder>)
   jag agent           ready-made agents apps use on ai.local (jag agent add <path>)
   jag files [log]     what models and agents read and changed in shares (jag files restore)
+  jag chat            where the house chat on the page lives (jag chat here moves it)
   jag version         show this build's version
   jag licences        the licences of Jaggery and the software built into it
   jag update          install the newest release (--check, --rollback)

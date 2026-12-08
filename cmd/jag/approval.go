@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -177,7 +178,9 @@ type modelJSON struct {
 	Loaded  bool           `json:"loaded,omitempty"`
 	// LoadingSince: the runtime is loading it for a request now.
 	LoadingSince *time.Time `json:"loading_since,omitempty"`
-	Approved     bool       `json:"approved"` // the router serves it
+	// ContextTokens is the context the runtime runs it with now.
+	ContextTokens int  `json:"context_tokens,omitempty"`
+	Approved      bool `json:"approved"` // the router serves it
 }
 
 type houseModel struct {
@@ -211,7 +214,8 @@ func listModels() error {
 		for _, hm := range all {
 			list = append(list, modelJSON{Name: hm.model.Name, Machine: hm.machine, Runtime: hm.runtime,
 				Format: hm.model.Format, Digest: hm.model.Digest, Loaded: hm.model.Loaded,
-				LoadingSince: hm.model.LoadingSince, Approved: a.Approved(hm.model.Name, hm.model.Digest)})
+				LoadingSince: hm.model.LoadingSince, ContextTokens: hm.model.ContextTokens,
+				Approved: a.Approved(hm.model.Name, hm.model.Digest)})
 		}
 		return emitJSON(map[string]any{"approval_enforced": a.Enforcing(), "models": list})
 	}
@@ -282,13 +286,28 @@ func approveModel(args []string) error {
 	return nil
 }
 
-// loadState is "", " · loaded" or " · loading for 1m20s".
+// loadState is "", " · loaded", " · loaded, 8k context" or
+// " · loading for 1m20s".
 func loadState(mo airuntime.Model, now time.Time) string {
 	switch {
+	case mo.Loaded && mo.ContextTokens > 0:
+		return fmt.Sprintf(" · loaded, %s context", tokensShort(mo.ContextTokens))
 	case mo.Loaded:
 		return " · loaded"
 	case mo.LoadingSince != nil:
 		return " · loading for " + now.Sub(*mo.LoadingSince).Round(time.Second).String()
 	}
 	return ""
+}
+
+// tokensShort writes a token count the way people say it: 8192 is "8k",
+// 131072 "128k", 1500 "1.5k".
+func tokensShort(n int) string {
+	switch {
+	case n >= 1024 && n%1024 == 0:
+		return fmt.Sprintf("%dk", n/1024)
+	case n >= 1000:
+		return strconv.FormatFloat(float64(n)/1000, 'f', -1, 64) + "k"
+	}
+	return strconv.Itoa(n)
 }

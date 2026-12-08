@@ -109,4 +109,15 @@ func TestLoadState(t *testing.T) {
 	if got := loadState(airuntime.Model{Loaded: true}, now); got != " · loaded" {
 		t.Errorf("got %q", got)
 	}
+	if got := loadState(airuntime.Model{Loaded: true, ContextTokens: 8192}, now); got != " · loaded, 8k context" {
+		t.Errorf("loaded with a context: got %q", got)
+	}
+}
+
+func TestTokensShort(t *testing.T) {
+	for n, want := range map[int]string{8192: "8k", 131072: "128k", 32000: "32k", 1500: "1.5k", 500: "500"} {
+		if got := tokensShort(n); got != want {
+			t.Errorf("%d: got %q, want %q", n, got, want)
+		}
+	}
 }

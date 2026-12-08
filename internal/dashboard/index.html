@@ -241,12 +241,51 @@
   .steps b { display: block; color: var(--ink); margin-top: 4px; }
   .steps span:last-child { font-size: 15px; color: var(--ink-3); }
 
+
+  /* Chat */
+  .chat { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 32px; align-items: start; }
+  .chat-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
+  .chat-bar select { font: 500 15px/1.2 var(--mono); color: var(--ink); background: var(--pan-2); border: 0; border-radius: var(--r-control); padding: 9px 12px; max-width: 100%; }
+  .chat-bar .ctx { font-size: 15px; color: var(--ink-3); }
+  .chat-bar .end { margin-left: auto; display: flex; gap: 8px; }
+  .notice { font-size: 15px; color: var(--ink-3); background: var(--well); border-radius: var(--r-control); padding: 10px 14px; margin-bottom: 14px; }
+  .turns { display: flex; flex-direction: column; gap: 12px; }
+  .turn { background: var(--pan); border-radius: var(--r-card); padding: 14px 18px; }
+  .turn.user { background: var(--pan-2); }
+  .turn .who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; font-size: 14px; color: var(--ink-3); margin-bottom: 4px; }
+  .turn .who span { white-space: nowrap; }
+  .turn .who b { color: var(--ink-2); font-weight: 700; }
+  .turn .who .mono { font-size: 13px; color: var(--gold-ink); }
+  .turn .who button { margin-left: auto; }
+  .turn .text { color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .turn.stopped .text::after { content: " (stopped)"; color: var(--ink-3); }
+  .turn .looked { font-size: 14px; color: var(--ink-3); margin-top: 6px; overflow-wrap: anywhere; }
+  .turn .looked code { font-size: 13px; color: var(--ink-2); }
+  .turn.writing .text::after { content: " ▍"; color: var(--gold); }
+  .summary-line { display: flex; align-items: center; gap: 12px; font-size: 14px; color: var(--ink-3); }
+  .summary-line::before, .summary-line::after { content: ""; flex: 1; border-top: 1px dashed var(--line); }
+  .link-btn { font: 500 14px/1 var(--font); color: var(--indigo-ink); background: none; border: 0; padding: 6px 4px; cursor: pointer; }
+  .link-btn:hover { color: var(--ink); }
+  .compose { display: flex; gap: 10px; align-items: flex-end; margin-top: 16px; }
+  .compose textarea, .mem-add input { flex: 1; min-width: 0; font: 16px/1.45 var(--font); color: var(--ink); background: var(--well); border: 1px solid var(--line); border-radius: var(--r-control); padding: 10px 12px; resize: vertical; }
+  .compose textarea { min-height: 48px; max-height: 40vh; }
+  .chat-msg { font-size: 15px; margin-top: 8px; min-height: 1.5em; }
+  .chat-msg.risk { color: var(--risk-ink); }
+  .memory { position: sticky; top: 16px; }
+  .memory h2 { font-size: 24px; font-weight: 800; margin-bottom: 4px; }
+  .facts-list { list-style: none; margin: 12px 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .facts-list li { display: flex; align-items: flex-start; gap: 8px; background: var(--well); border-radius: var(--r-control); padding: 8px 6px 8px 12px; color: var(--ink); overflow-wrap: anywhere; }
+  .facts-list li span { flex: 1; min-width: 0; }
+  .mem-add { display: flex; gap: 8px; margin-bottom: 12px; }
+  .memory .note { font-size: 14px; color: var(--ink-3); margin: 10px 0 0; }
+
   .foot { padding: 0 var(--page) 40px; font-size: 14px; color: var(--ink-3); }
 
   /* Phone: one column and a bottom tab bar (screen 2g) */
   .tabbar { display: none; }
   @media (max-width: 1100px) {
-    .side-layout, .split { grid-template-columns: minmax(0, 1fr); }
+    .side-layout, .split, .chat { grid-template-columns: minmax(0, 1fr); }
+    .memory { position: static; }
   }
   @media (max-width: 720px) {
     :root { --page: 20px; }
@@ -272,7 +311,8 @@
     .steps { grid-template-columns: minmax(0, 1fr); }
     .well.big code { font-size: 17px; }
     .well .copy { min-height: 44px; }
-    .tabbar { display: grid; grid-template-columns: repeat(4, 1fr); position: fixed; left: 0; right: 0; bottom: 0; background: var(--bg); border-top: 1px solid var(--line-2); padding: 6px 0 calc(6px + env(safe-area-inset-bottom)); z-index: 10; }
+    .compose .btn, .mem-add .btn { min-height: 48px; }
+    .tabbar { display: grid; grid-template-columns: repeat(5, 1fr); position: fixed; left: 0; right: 0; bottom: 0; background: var(--bg); border-top: 1px solid var(--line-2); padding: 6px 0 calc(6px + env(safe-area-inset-bottom)); z-index: 10; }
     .tabbar a { text-align: center; padding: 14px 0; font-size: 15px; color: var(--ink-3); text-decoration: none; }
     .tabbar a[aria-current="page"] { color: var(--ink); font-weight: 700; }
     .foot { padding-bottom: 100px; }
@@ -297,11 +337,13 @@
 "use strict";
 // The house dashboard: one static page that reads GET /v1/house (every 5 s)
 // and GET /v1/house/activity (every 30 s) and draws it for everyone at home.
+// The Chat tab also reads and writes /v1/house-chat/ (tech-specs/house-chat.md).
 // Nothing else is fetched. Ask-first actions (approving a model, changing
 // who can do what) stay at a terminal, so every fix here is a command to
-// copy, not a button that does it.
+// copy, not a button that does it. The chat's buttons are the exception: they
+// change only the house's own conversation and memory.
 
-const TABS = [["Home", "#/"], ["AI", "#/ai"], ["Folders", "#/folders"], ["Settings", "#/settings"]];
+const TABS = [["Home", "#/"], ["Chat", "#/chat"], ["AI", "#/ai"], ["Folders", "#/folders"], ["Settings", "#/settings"]];
 const WORDS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve"];
 
 let snap = null;        // the last good /v1/house
@@ -773,6 +815,245 @@ function firstRunView(self) {
       <div><span class="n">3</span><b>It shows up here</b><span>Usually within a minute</span></div></div></div>`;
 }
 
+// ---- The house chat ----
+// One conversation the house shares, on whichever machine holds it; this
+// page's agent forwards there. The view is a fixed shell that the poll never
+// redraws, so typing survives it; chatRender fills it in.
+
+const CHAT = "/v1/house-chat/";
+let chat = null;          // the last /v1/house-chat/state
+let chatOwn = null;       // this page's answer while it streams: { text, model }
+let chatTimer = null;
+let chatMsg = { text: "", risk: false };
+let chatDrawn = "";
+
+function chatView() {
+  return `<div class="title"><h1>Chat</h1><p class="lead">One conversation for the whole house, with a model from the house unless you pick another.</p></div>
+    <div class="chat" id="chat-root">
+      <section aria-label="Conversation">
+        <div class="chat-bar"><label class="sr" for="chat-model">Model</label><select id="chat-model"></select><span class="ctx" id="chat-ctx"></span>
+          <span class="end"><button class="btn" type="button" id="chat-save">Save</button><button class="btn" type="button" id="chat-clear">Clear</button></span></div>
+        <p class="notice">Everyone on this network can read this conversation and its memory.<span id="chat-reads"></span></p>
+        <div class="turns" id="chat-turns" aria-live="polite"></div>
+        <form class="compose" id="chat-form"><label class="sr" for="chat-text">Message</label>
+          <textarea id="chat-text" rows="2" placeholder="Ask the house's model" maxlength="32768"></textarea>
+          <button class="btn primary" type="submit" id="chat-send">Send</button></form>
+        <div class="chat-msg" id="chat-msg" role="status"></div>
+      </section>
+      <aside class="memory" aria-label="Memory">
+        <h2>Memory</h2><p class="muted" id="mem-size" style="margin:0"></p>
+        <ul class="facts-list" id="mem-list"></ul>
+        <form class="mem-add" id="mem-form"><label class="sr" for="mem-text">A fact to remember</label>
+          <input id="mem-text" maxlength="500" placeholder="A fact for every answer"><button class="btn" type="submit">Add</button></form>
+        <button class="btn ghost" type="button" id="mem-clear">Clear memory</button>
+        <p class="note">Every request includes these facts. Clearing deletes them from disk. Requests to hosted models stay in <code>jag outbound</code> for 30 days.</p>
+        <p class="note" id="mem-share"></p>
+        <div id="chat-folder"></div>
+        <h2 style="margin-top:28px">Skills</h2>
+        <p class="muted" id="skills-use" style="margin:0"></p>
+        <ul class="facts-list" id="skills-list"></ul>
+        <p class="note" id="skills-note"></p>
+      </aside>
+    </div>`;
+}
+
+async function chatCall(path, body) {
+  const r = await fetch(CHAT + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}), cache: "no-store" });
+  const out = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(out.error || `the chat answered ${r.status}`);
+  return out;
+}
+
+function chatSay(text, risk) {
+  chatMsg = { text: text || "", risk: !!risk };
+  const el = document.getElementById("chat-msg");
+  if (el) { el.textContent = chatMsg.text; el.classList.toggle("risk", chatMsg.risk); }
+}
+
+async function chatRefresh() {
+  if (!document.getElementById("chat-root")) { clearTimeout(chatTimer); chatTimer = null; return; }
+  try {
+    const r = await fetch(CHAT + "state", { cache: "no-store" });
+    const out = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(out.error || `the chat answered ${r.status}`);
+    chat = out;
+    if (chatMsg.risk && chatMsg.text.startsWith("Can't reach")) chatSay("");
+  } catch (e) {
+    chatSay("Can't reach the chat: " + e.message, true);
+  }
+  chatRender();
+  clearTimeout(chatTimer);
+  chatTimer = setTimeout(chatRefresh, chat && (chat.busy || chat.compacting) ? 1500 : 5000);
+}
+
+function chatMount() {
+  chatDrawn = "";
+  const $ = id => document.getElementById(id);
+  $("chat-form").addEventListener("submit", ev => { ev.preventDefault(); chatOwn ? chatStop() : chatSend(); });
+  $("chat-text").addEventListener("keydown", ev => {
+    if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); if (!chatOwn) chatSend(); }
+  });
+  $("chat-model").addEventListener("change", async ev => {
+    try { await chatCall("model", { model: ev.target.value }); chatSay(""); } catch (e) { chatSay(e.message, true); }
+    chatRefresh();
+  });
+  $("chat-save").addEventListener("click", async () => {
+    try { const out = await chatCall("save"); chatSay(`Saved as ${out.file} in the chat folder.`); } catch (e) { chatSay(e.message, true); }
+  });
+  $("chat-clear").addEventListener("click", async () => {
+    if (!confirm("Clear the conversation for everyone? It is deleted from disk. Press Save first to keep a copy.")) return;
+    try { await chatCall("clear"); chatSay("Cleared."); } catch (e) { chatSay(e.message, true); }
+    chatRefresh();
+  });
+  $("mem-form").addEventListener("submit", async ev => {
+    ev.preventDefault();
+    const input = $("mem-text");
+    try { await chatCall("memory/add", { text: input.value }); input.value = ""; chatSay(""); } catch (e) { chatSay(e.message, true); }
+    chatRefresh();
+  });
+  $("mem-clear").addEventListener("click", async () => {
+    if (!confirm("Clear the house chat's memory for everyone? Every fact is deleted from disk.")) return;
+    try { await chatCall("memory/clear"); chatSay("Memory cleared."); } catch (e) { chatSay(e.message, true); }
+    chatRefresh();
+  });
+  $("chat-root").addEventListener("click", async ev => {
+    const del = ev.target.closest("[data-forget]");
+    if (del) {
+      try { await chatCall("memory/delete", { fact: del.dataset.forget }); chatSay(""); } catch (e) { chatSay(e.message, true); }
+      chatRefresh();
+      return;
+    }
+    const keep = ev.target.closest("[data-remember]");
+    if (keep) {
+      const input = $("mem-text");
+      input.value = keep.closest(".turn").querySelector(".text").textContent.trim().slice(0, 500);
+      input.focus();
+      chatSay("Edit it down to one fact, then press Add.");
+    }
+  });
+  chatSay(chatMsg.text, chatMsg.risk);
+  chatRefresh();
+}
+
+function k(n) { return n >= 1024 && n % 1024 === 0 ? n / 1024 + "k" : n >= 1000 ? Math.round(n / 100) / 10 + "k" : String(n); }
+
+function chatTurn(t, i) {
+  const who = t.role === "user" ? "<b>Asked</b>" : `<b>Answer</b><span class="mono">${esc(t.model || "")}</span>`;
+  return `<article class="turn ${t.role === "user" ? "user" : ""}${t.stopped ? " stopped" : ""}${t.writing ? " writing" : ""}">
+    <div class="who">${who}${t.at ? `<span>${esc(when(t.at))}</span>` : ""}${t.writing ? "" : `<button class="link-btn" type="button" data-remember="${i}">Remember</button>`}</div>
+    <div class="text">${esc(t.content)}</div>${(t.looked || []).length ? `<div class="looked">${t.writing ? "Using" : "Used"}: ${t.looked.map(l => `<code>${esc(l)}</code>`).join(", ")}</div>` : ""}</article>`;
+}
+
+function chatRender() {
+  const $ = id => document.getElementById(id);
+  if (!$("chat-root") || !chat) return;
+
+  const sel = $("chat-model");
+  const house = chat.models.filter(m => !m.hosted), out = chat.models.filter(m => m.hosted);
+  const opt = m => `<option value="${esc(m.id)}"${m.id === chat.model ? " selected" : ""}>${esc(m.id)}${m.loaded ? " · loaded" : ""}</option>`;
+  const providers = [...new Set(out.map(m => m.hosted))];
+  const opts = (house.length ? `<optgroup label="In the house">${house.map(opt).join("")}</optgroup>` : "") +
+    providers.map(p => `<optgroup label="Leaves the house: ${esc(p)}">${out.filter(m => m.hosted === p).map(opt).join("")}</optgroup>`).join("");
+  if (sel.dataset.opts !== opts) { sel.innerHTML = opts || `<option>No model in the house yet</option>`; sel.dataset.opts = opts; }
+  if (chat.model && document.activeElement !== sel) sel.value = chat.model;
+  const m = chat.models.find(m => m.id === chat.model);
+  $("chat-ctx").textContent = chat.model ? `${k(chat.context)} context${m && m.hosted ? " · leaves the house" : ""}${m && m.machines ? " · on " + m.machines.join(", ") : ""}` : "";
+  $("chat-reads").textContent = chat.reads_folders ? " This model can also read the folders the house shares, but can't change them." : "";
+  if (chat.model_gone) chatSay(`${chat.model_gone} is no longer in the house: pick another model.`, true);
+
+  // The conversation, with what is being written now.
+  const turns = chat.turns.slice();
+  const busy = chatOwn || (chat.busy && { text: chat.busy.partial, model: chat.busy.model, looked: chat.busy.looked });
+  if (busy) turns.push({ role: "assistant", content: busy.text, model: busy.model, writing: true, looked: busy.looked || [] });
+  const seen = chat.seen_from || 0;
+  const html = turns.length
+    ? turns.map((t, i) => (i === seen && seen > 0 ? `<div class="summary-line">Above this line the model sees a summary${chat.compacting ? " (being written)" : ""}</div>` : "") + chatTurn(t, i)).join("")
+    : `<p class="empty">Nothing said yet. Ask anything: everyone at home sees the same conversation.</p>`;
+  const list = $("chat-turns");
+  if (html !== chatDrawn) {
+    const atEnd = window.innerHeight + window.scrollY >= document.body.scrollHeight - 80;
+    list.innerHTML = html;
+    chatDrawn = html;
+    if (atEnd && turns.length) $("chat-form").scrollIntoView({ block: "end" });
+  }
+  const sending = !!chatOwn;
+  $("chat-send").textContent = sending ? "Stop" : "Send";
+  $("chat-send").disabled = !sending && !!chat.busy;
+  if (chat.busy && !sending) chatSay("Someone else is asking: wait for the answer.");
+  else if (!chat.busy && chatMsg.text.startsWith("Someone else")) chatSay("");
+
+  // Skills, from files with "skills" in their names in the shares.
+  const skills = chat.skills || [];
+  const use = { whole: "This model gets all of them with every message.", list: "This model sees their names and fetches one when a message fits it.",
+    none: m && m.hosted ? "Hosted models don't get them: they come from the house's folders." : "This model can't use them: there are too many for a model that can't call tools." };
+  $("skills-use").textContent = skills.length ? `${word(skills.length)} ${plural(skills.length, "skill", "skills")}. ${use[chat.skills_use] || ""}`
+    : "None yet. Put a file with \"skills\" in its name in a shared folder: each \"## Name\" heading starts a skill, its first line says what it does, and the rest is the instructions.";
+  const sk = skills.map(k => `<li><span><b>${esc(k.name)}</b>: ${esc(k.description)}<br><span class="muted" style="font-size:13px">${esc(k.source)}${k.file ? ` · ${k.writable ? "changes" : "can't change (read-only share)"} ${esc(k.file)}` : ""}${k.writable && !k.file ? " · writable share" : ""}</span></span></li>`).join("");
+  if ($("skills-list").innerHTML !== sk) $("skills-list").innerHTML = sk;
+  const writable = [...new Set(skills.filter(k => k.writable).map(k => k.source.split("/")[0]))];
+  $("skills-note").textContent = writable.length
+    ? `${writable.join(", ")} ${plural(writable.length, "is", "are")} writable: agents using the shared folders can change these skills, and so what the chat is told. Share ${plural(writable.length, "it", "them")} read-only if only people should.`
+    : "";
+
+  // Memory.
+  const facts = chat.memory;
+  $("mem-size").textContent = facts.length
+    ? `${word(facts.length)} ${plural(facts.length, "fact", "facts")}${chat.memory_room ? ` · about ${chat.memory_tokens} of ${chat.memory_room} tokens for this model` : ""}`
+    : "Nothing yet. Add a fact, or press Remember on a message.";
+  const mem = facts.map(f => `<li><span>${esc(f)}</span><button class="link-btn" type="button" data-forget="${esc(f)}" aria-label="Delete ${esc(f)}">Delete</button></li>`).join("");
+  if ($("mem-list").innerHTML !== mem) $("mem-list").innerHTML = mem;
+  $("mem-clear").hidden = !facts.length;
+  const share = chat.share;
+  $("mem-share").textContent = !share ? "" : share.writable
+    ? `The chat folder is shared as "${share.name}", writable: agents can change memory, and jag files restore can bring back what they changed.`
+    : `The chat folder is shared as "${share.name}", read-only: agents can read memory and saved chats.`;
+  const folder = share ? "" : `<p class="note">Memory and saved chats are files in the chat folder. To let the house's agents read them, run this on the machine that holds the chat:</p>${well(`jag share add ${shq(chat.folder)} --name chat`)}`;
+  if ($("chat-folder").innerHTML !== folder) $("chat-folder").innerHTML = folder;
+}
+
+async function chatSend() {
+  const input = document.getElementById("chat-text");
+  const text = input.value.trim();
+  if (!text || chatOwn) return;
+  chatSay("");
+  chatOwn = { text: "", model: chat && chat.model, looked: [] };
+  if (chat) chat.turns.push({ role: "user", content: text, at: new Date().toISOString() });
+  input.value = "";
+  chatRender();
+  try {
+    const r = await fetch(CHAT + "send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+    if (!r.ok) {
+      const out = await r.json().catch(() => ({}));
+      throw new Error(out.error || `the chat answered ${r.status}`);
+    }
+    const reader = r.body.getReader(), dec = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let cut;
+      while ((cut = buf.indexOf("\n\n")) >= 0) {
+        const block = buf.slice(0, cut); buf = buf.slice(cut + 2);
+        const ev = (block.match(/^event: (.*)$/m) || [])[1], data = JSON.parse((block.match(/^data: (.*)$/m) || [, "{}"])[1]);
+        if (ev === "start") chatOwn.model = data.model;
+        if (ev === "delta") { chatOwn.text += data.text; chatRender(); }
+        if (ev === "tool") { chatOwn.looked.push(data.looked); chatRender(); }
+        if (ev === "error") chatSay(data.error, true);
+      }
+    }
+  } catch (e) {
+    chatSay(e.message, true);
+    if (!chatOwn.text) input.value = input.value || text; // keep what they typed
+  }
+  chatOwn = null;
+  chatRefresh();
+}
+
+async function chatStop() {
+  try { await chatCall("stop"); } catch (e) { chatSay(e.message, true); }
+}
+
 // ---- Routing and drawing ----
 
 function route() {
@@ -780,6 +1061,7 @@ function route() {
   if (h.startsWith("/ai/approvals")) return { tab: "AI", view: approvalsView };
   if (h.startsWith("/ai")) return { tab: "AI", view: aiView };
   if (h.startsWith("/folders")) return { tab: "Folders", view: foldersView };
+  if (h.startsWith("/chat")) return { tab: "Chat", view: chatView };
   if (h.startsWith("/settings")) return { tab: "Settings", view: settingsView, anchor: h.split("/")[2] };
   return { tab: "Home", view: homeView };
 }
@@ -805,6 +1087,7 @@ function draw(navigated) {
   if (html !== drawn || navigated) {
     view.innerHTML = html;
     drawn = html;
+    if (r.tab === "Chat") chatMount();
   }
   if (navigated) {
     const target = r.anchor && document.getElementById("s-" + r.anchor);
