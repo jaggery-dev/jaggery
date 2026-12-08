@@ -88,6 +88,11 @@ func saveRecords(dir string, list []Record) error {
 	if err != nil {
 		return err
 	}
+	// The state folder may not exist yet: jag up makes it, but a person can
+	// add this first.
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
 	tmp := filepath.Join(dir, File+".tmp")
 	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
 		return err

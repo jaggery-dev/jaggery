@@ -206,6 +206,11 @@ func save(dir string, list []Server) error {
 	if err != nil {
 		return err
 	}
+	// The state folder may not exist yet: jag up makes it, but a person can
+	// add this first.
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
 	tmp := filepath.Join(dir, File+".tmp")
 	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
 		return err
@@ -312,6 +317,9 @@ func WriteHeaders(dir, server string, headers []string) (string, error) {
 		fmt.Fprintf(&b, "%s: %s\n", name, value)
 	}
 	name := "mcp-" + server + ".headers"
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
 	if err := os.WriteFile(filepath.Join(dir, name), []byte(b.String()), 0o600); err != nil {
 		return "", err
 	}
