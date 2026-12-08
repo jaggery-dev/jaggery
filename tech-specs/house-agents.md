@@ -1,6 +1,6 @@
 # Jaggery: ready-made agents for the house (track M)
 
-**Status: proposed 2026-12-08, with the proposed answer to each decision below; M1 to M4 built.** Each step is one pull request that leaves `beta` working ([working in small steps](../docs/development/README.md#working-in-small-steps)).
+**Status: proposed 2026-12-08, with the proposed answer to each decision below; M1 to M5 built.** Each step is one pull request that leaves `beta` working ([working in small steps](../docs/development/README.md#working-in-small-steps)).
 
 **Goal:** a person puts together a model, instructions, skills and tools into one named agent, at a terminal. Every app in the house can then use it as if it were a model on `ai.local`. The files are the ones Claude Code already uses (subagent files and Agent Skills folders), so agents and skills written for it, or shared on the internet, work in the house with little or no change.
 
@@ -124,7 +124,7 @@ Two new files in the state directory, on the machine that holds them. Older buil
 - `agents.json`: per agent, the path, the name, when it was added, and the servers and tools recorded then.
 - `mcp.json`: per server, the URL, the header file, the tool list kept at add time and which tools are allowed.
 
-The inventory gains an optional `agents` list (name, description, model), which older builds ignore. That stays within protocol 1.
+The inventory gains an optional `agents` list (name, description, model, and for the page its skills, tools, servers and what it asks for), which older builds ignore. That stays within protocol 1.
 
 ## Decisions
 
@@ -132,7 +132,7 @@ The inventory gains an optional `agents` list (name, description, model), which 
 2. **Where an agent lives.** Options: (a) on the machine it was added on, routed like a model; (b) copied to every machine. Proposed: **(a)**. It uses routing that already exists and needs no new kind of house data, like shares. The folder can be in a share for editing from anywhere.
 3. **How apps reach an agent.** Options: (a) as a model, `agent/<name>`, on `/v1/chat/completions`; (b) a new endpoint; (c) as an MCP tool. Proposed: **(a)**. Every app that can pick a model can use it with no change. `agent/` can't clash with Ollama names, which use `:`; an agent whose name matches a model already on `ai.local` is refused when it is added.
 4. **The app's own tools in a request to an agent.** Options: (a) refuse, with "agent/kitchen brings its own tools: send the request without tools, or pick the model directly"; (b) offer both sets, run the agent's, and hand the app's calls back to it. Proposed: **(a)** for now. With (b), the agent's own rounds aren't in the history the app sends back, and a small model loses track. Revisit in M7 with apps that need it.
-5. **Local (stdio) MCP servers.** Proposed: **not run by Jaggery.** A person can run one behind an HTTP bridge of their choice and add that. Running servers means installing and updating programs, which Jaggery doesn't do.
+5. **Local (stdio) MCP servers.** Decided: **not run by Jaggery.** A person can run one behind an HTTP bridge of their choice and add that. Running servers means installing and updating programs, which Jaggery doesn't do.
 6. **Who can use an agent.** Proposed: **everyone on the home network**, like `ai.local` today. Per-person agents wait for keys (K1, [#14](https://github.com/jaggery-dev/jaggery/issues/14)). `jag mcp allow` says this when it allows a write tool.
 7. **No content checks.** Tool results and arguments are not inspected or filtered ([decisions.md](decisions.md#agents-and-content-cmdjagmcpgo-internalshares-internalhosted)). A server's text can steer the model (prompt injection); that is documented, and limited by read-only defaults and the recorded tool list.
 

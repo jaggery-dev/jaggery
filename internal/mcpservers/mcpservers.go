@@ -228,10 +228,12 @@ func Find(dir, name string) (Server, bool) {
 }
 
 // Offered is, per server, the names of the tools agents may be offered.
+// Every added server has an entry, empty when none of its tools are.
 func Offered(dir string) map[string][]string {
 	list, _ := Load(dir)
 	out := map[string][]string{}
 	for _, s := range list {
+		out[s.Name] = []string{}
 		for _, t := range s.Offered() {
 			out[s.Name] = append(out[s.Name], t.Name)
 		}

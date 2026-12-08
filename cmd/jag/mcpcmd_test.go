@@ -269,3 +269,45 @@ func TestMCPAllowAndRefresh(t *testing.T) {
 		t.Errorf("second refresh: %s", out)
 	}
 }
+
+// jag agent shows what each agent can use, as the page does, and says when
+// a server it names isn't added.
+func TestAgentListShowsWhatItCanUse(t *testing.T) {
+	_, url := startWeather(t)
+	dir, folder := t.TempDir(), t.TempDir()
+	t.Setenv("JAGGERY_STATE_DIR", dir)
+	writeFiles(t, folder, map[string]string{
+		"agents/kitchen.md":         "---\nname: kitchen\ndescription: Plans meals.\nskills: meal-plan\nmcpServers: weather, home\ntools: Read, mcp__weather, mcp__home\n---\nPlan meals.\n",
+		"skills/meal-plan/SKILL.md": "---\nname: meal-plan\ndescription: Plans the week.\n---\nPick five.\n",
+	})
+	if err := mcpCmd([]string{"add", "weather", url}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := agents.Add(dir, folder, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := captureStdout(t, listAgents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "it names the server home, which isn't added here: add it with jag mcp add home <url>") || strings.Contains(out, "server weather,") {
+		t.Errorf("list:\n%s", out)
+	}
+
+	jsonOutput = true
+	out, err = captureStdout(t, listAgents)
+	jsonOutput = false
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list struct{ Data struct{ Agents []agentJSON } }
+	if err := json.Unmarshal([]byte(out), &list); err != nil || len(list.Data.Agents) != 1 {
+		t.Fatalf("%v: %s", err, out)
+	}
+	a := list.Data.Agents[0]
+	want := []agents.ServerInfo{{Name: "weather", Tools: []string{"forecast"}}, {Name: "home", Missing: true}}
+	if !reflect.DeepEqual(a.Servers, want) || !reflect.DeepEqual(a.Skills, []string{"meal-plan"}) || !reflect.DeepEqual(a.Tools, []string{"read_file"}) {
+		t.Errorf("agent %+v", a)
+	}
+}

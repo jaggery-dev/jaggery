@@ -41,7 +41,7 @@ func agentModels(snap house.Snapshot) []router.MergedModel {
 		out = append(out, router.MergedModel{ID: agentPrefix + name, Object: "model", OwnedBy: "jaggery agent on " + machine})
 	}
 	if dir, err := identity.StateDir(); err == nil {
-		for _, i := range agents.Infos(dir) {
+		for _, i := range agents.Infos(dir, nil) {
 			add(i.Name, snap.Self.Name)
 		}
 	}
