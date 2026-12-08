@@ -97,6 +97,8 @@ jag agent remove kitchen            # stop offering it; the files stay
 
 `jag agent add` shows what the agent will use, and anything in its file that Jaggery leaves out.
 
+The AI page at `jaggery.local` lists every agent in the house: the machine it is on, its model, its skills, the tools and servers it can use, and how often it was used today. It also says what needs a person: a server the agent names that isn't added on its machine, a server whose tools aren't offered to it, and a file that now asks for more than was added. `jag agent` shows the same on the machine that holds the agent.
+
 ## Use it from an app
 
 Pick `agent/kitchen` as the model, on any machine's `http://ai.local/v1`. It is listed in `/v1/models`. The agent's instructions and skills go before the app's own messages; the app's other settings are kept.

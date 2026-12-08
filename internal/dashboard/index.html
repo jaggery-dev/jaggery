@@ -718,7 +718,37 @@ function aiView(ms) {
       <div class="tiles" style="grid-template-columns:repeat(${tiles.length},minmax(110px,1fr))">${tiles.map(([n, l]) => `<div class="tile"><b class="${n === 0 && l === "left the house" ? "zero" : ""}">${esc(n)}</b><span>${esc(l)}</span></div>`).join("")}</div></div>
     <section class="grid">${well("http://ai.local/v1", "Every AI model in the house, for any OpenAI-compatible app")}${well("http://ai.local/mcp", "Shared folders, for agent apps")}</section>
     <section><div class="sec-head"><h2>Models</h2><a class="end" href="#/ai/approvals">Approvals and alerts</a></div>${modelsHtml}</section>
+    <section><div class="sec-head"><h2>Agents</h2><span class="sub">ready-made: pick <code>agent/&lt;name&gt;</code> as the model in any app</span></div>${agentsHtml(ms)}</section>
     <section><div class="sec-head"><h2>Who asked what</h2><span class="sub">Times, apps and models only. Jaggery never keeps what was said.</span></div>${askedHtml}</section>`;
+}
+
+// Agents, from each machine's inventory: what each can use, as its machine
+// reports it, and what a person needs to do for it.
+const SHARE_TOOLS = ["list_shares", "list_dir", "read_file", "search"];
+function agentCard(a, m) {
+  const where = esc(m.name);
+  const used = activity.filter(e => e.model === "agent/" + a.name && e.status >= 200 && e.status < 300).length;
+  const servers = a.servers || [];
+  const uses = [];
+  if ((a.tools || []).some(t => SHARE_TOOLS.includes(t))) uses.push(`<span class="chip">shared folders, read only</span>`);
+  servers.filter(sv => !sv.missing && (sv.tools || []).length).forEach(sv => uses.push(`<span class="chip">${esc(sv.name)}: ${esc(sv.tools.join(", "))}</span>`));
+  const warns = [];
+  servers.filter(sv => sv.missing).forEach(sv => warns.push(`<div class="m-warn">It names the server ${esc(sv.name)}, which isn't added on ${where}. On ${where}, run:</div>${well(`jag mcp add ${sv.name} <url>`)}`));
+  servers.filter(sv => !sv.missing && !(sv.tools || []).length).forEach(sv => warns.push(`<div class="m-warn">None of ${esc(sv.name)}'s tools are offered to it. On ${where}, <code>jag mcp</code> shows them.</div>`));
+  if ((a.asks_for_more || []).length) warns.push(`<div class="m-warn">Its file now asks for more: ${esc(a.asks_for_more.join(", "))}. It keeps what it had until a person adds it again. On ${where}, <code>jag agent</code> shows the command.</div>`);
+  return `<article class="card folder" aria-label="agent/${esc(a.name)}"><div class="m-head"><h3>agent/${esc(a.name)}</h3><span class="m-badges">${(a.asks_for_more || []).length ? `<span class="badge risk">Asks for more</span>` : ""}</span></div>
+    <div class="on">on ${where}${on(m) ? "" : ` (${state(m)})`} · ${esc(a.model || "the house's default model")}</div>
+    ${a.description ? `<p style="margin:10px 0 0">${esc(a.description)}</p>` : ""}
+    ${(a.skills || []).length ? `<div class="today"><span class="label">Skills</span><div class="chips" style="margin-top:8px">${a.skills.map(k => `<span class="chip">${esc(k)}</span>`).join("")}</div></div>` : ""}
+    <div class="today"><span class="label">Can use</span>${uses.length ? `<div class="chips" style="margin-top:8px">${uses.join("")}</div>` : `<div class="muted" style="margin-top:4px">No tools: it answers from its instructions and skills</div>`}
+    ${warns.join("")}</div>
+    <div class="today"><span class="label">Today</span><div class="use">${used ? `${used} ${plural(used, "request", "requests")}` : "Not used today"}</div></div></article>`;
+}
+function agentsHtml(ms) {
+  const cards = [];
+  ms.forEach(m => (inv(m).agents || []).forEach(a => cards.push(agentCard(a, m))));
+  return cards.length ? `<div class="grid">${cards.join("")}</div>`
+    : `<div class="card"><p class="empty" style="margin:0 0 12px">No agents yet. An agent is a Claude Code agent file: instructions, skills and the tools it may use. On the machine that has it, run:</p>${well("jag agent add ~/agents/kitchen.md")}</div>`;
 }
 
 function approvalsView(ms) {

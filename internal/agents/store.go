@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -37,6 +38,23 @@ type Info struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	Model       string `json:"model,omitempty"`
+	// Skills, Tools and Servers are what it can use now, for the page.
+	// Tools are Jaggery's own (the shares' and use_skill).
+	Skills  []string     `json:"skills,omitempty"`
+	Tools   []string     `json:"tools,omitempty"`
+	Servers []ServerInfo `json:"servers,omitempty"`
+	// AsksForMore is Current.AsksForMore: what its file asks for beyond
+	// what was added.
+	AsksForMore []string `json:"asks_for_more,omitempty"`
+}
+
+// ServerInfo is one MCP server an agent names, and the tools of it the
+// agent is offered. Missing: no server by that name is added on the
+// agent's machine.
+type ServerInfo struct {
+	Name    string   `json:"name"`
+	Tools   []string `json:"tools,omitempty"`
+	Missing bool     `json:"missing,omitempty"`
 }
 
 type file struct {
@@ -209,10 +227,10 @@ func contains(list []string, s string) bool {
 	return false
 }
 
-// Infos is what this machine tells the house about its agents. An agent
-// whose files can't be read now is left out, so the house isn't offered an
-// agent that would fail.
-func Infos(dir string) []Info {
+// Infos is what this machine tells the house about its agents, with
+// offered from mcpservers.Offered. An agent whose files can't be read now is
+// left out, so the house isn't offered an agent that would fail.
+func Infos(dir string, offered map[string][]string) []Info {
 	list, err := LoadRecords(dir)
 	if err != nil {
 		return nil
@@ -223,7 +241,27 @@ func Infos(dir string) []Info {
 		if err != nil {
 			continue
 		}
-		out = append(out, Info{Name: r.Name, Description: c.Agent.Description, Model: c.Agent.Model})
+		out = append(out, c.Info(offered))
 	}
 	return out
+}
+
+// Info is what the house learns about the agent. offered is, per server
+// added on this machine, the tools agents may be offered.
+func (c Current) Info(offered map[string][]string) Info {
+	i := Info{Name: c.Agent.Name, Description: c.Agent.Description, Model: c.Agent.Model,
+		Skills: c.Agent.Skills, Tools: c.Tools(), AsksForMore: c.AsksForMore}
+	byServer := map[string][]string{}
+	for _, t := range c.ServerTools(offered) {
+		s, _ := ToolServer(t)
+		byServer[s] = append(byServer[s], strings.TrimPrefix(t, "mcp__"+s+"__"))
+	}
+	for _, s := range c.Agent.Servers {
+		if !contains(c.Record.Servers, s) {
+			continue // in AsksForMore
+		}
+		_, added := offered[s]
+		i.Servers = append(i.Servers, ServerInfo{Name: s, Tools: byServer[s], Missing: !added})
+	}
+	return i
 }

@@ -41,8 +41,10 @@ func TestAddListRemove(t *testing.T) {
 		t.Errorf("agents.json: %v, %v", info, err)
 	}
 
-	infos := Infos(state)
-	if len(infos) != 2 || infos[1] != (Info{Name: "kitchen", Description: "Plans meals.", Model: "qwen3:8b"}) {
+	infos := Infos(state, map[string][]string{"weather": {"forecast", "alerts"}})
+	want0 := Info{Name: "kitchen", Description: "Plans meals.", Model: "qwen3:8b", Skills: []string{"meal-plan"},
+		Tools: []string{"read_file"}, Servers: []ServerInfo{{Name: "weather", Tools: []string{"forecast"}}}}
+	if len(infos) != 2 || !reflect.DeepEqual(infos[1], want0) {
 		t.Errorf("infos %#v", infos)
 	}
 
@@ -137,7 +139,7 @@ func TestOpenReadsEdits(t *testing.T) {
 	if _, err := Open(r); err == nil || !strings.Contains(err.Error(), "no longer names the agent") {
 		t.Errorf("renamed agent: %v", err)
 	}
-	if infos := Infos(state); len(infos) != 0 {
+	if infos := Infos(state, nil); len(infos) != 0 {
 		t.Errorf("an agent that can't be opened was offered: %v", infos)
 	}
 	os.Remove(filepath.Join(folder, "agents", "kitchen.md"))
@@ -259,6 +261,34 @@ func TestServerTools(t *testing.T) {
 			cur := Current{Record: Record{Servers: c.recServers, Tools: c.recTools}, Agent: Agent{Servers: c.now, Tools: c.tools, Disallowed: c.disallowed}}
 			if got := cur.ServerTools(offered); !reflect.DeepEqual(got, c.want) {
 				t.Errorf("got %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestInfoServers(t *testing.T) {
+	rec := Record{Name: "kitchen", Servers: []string{"weather", "home"}, Tools: nil}
+	a := Agent{Name: "kitchen", Servers: []string{"weather", "home", "calendar"}, Tools: []string{"mcp__weather"}}
+	cur := Current{Record: rec, Agent: a, AsksForMore: moreThan(rec, a)}
+	cases := []struct {
+		name    string
+		offered map[string][]string
+		want    []ServerInfo
+	}{
+		{"none added", nil, []ServerInfo{{Name: "weather", Missing: true}, {Name: "home", Missing: true}}},
+		{"weather added", map[string][]string{"weather": {"forecast", "alerts"}},
+			[]ServerInfo{{Name: "weather", Tools: []string{"forecast", "alerts"}}, {Name: "home", Missing: true}}},
+		{"home added, its tools not named", map[string][]string{"home": {"lights"}},
+			[]ServerInfo{{Name: "weather", Missing: true}, {Name: "home"}}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			i := cur.Info(c.offered)
+			if !reflect.DeepEqual(i.Servers, c.want) {
+				t.Errorf("servers %#v, want %#v", i.Servers, c.want)
+			}
+			if !reflect.DeepEqual(i.AsksForMore, []string{"server calendar"}) {
+				t.Errorf("asks for more %v", i.AsksForMore)
 			}
 		})
 	}

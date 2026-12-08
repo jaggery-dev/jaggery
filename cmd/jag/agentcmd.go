@@ -128,20 +128,14 @@ func printAdded(dir string, snap house.Snapshot, p agents.Pack, a agents.Agent, 
 		fmt.Printf("  tools      %s, on the house's shared folders, read-only\n", strings.Join(t, ", "))
 		fmt.Printf("             (for models in the house that can call tools, with at least an 8k context)\n")
 	}
-	offered := mcpservers.Offered(dir)
-	byServer := map[string][]string{}
-	for _, t := range cur.ServerTools(offered) {
-		s, _ := agents.ToolServer(t)
-		byServer[s] = append(byServer[s], strings.TrimPrefix(t, "mcp__"+s+"__"))
-	}
-	for _, s := range r.Servers {
-		switch _, added := mcpservers.Find(dir, s); {
-		case !added:
-			fmt.Printf("  server     %s isn't added on this machine: add it with jag mcp add %s <url>\n", s, s)
-		case len(byServer[s]) == 0:
-			fmt.Printf("  server     %s: none of its tools offered (jag mcp shows them)\n", s)
+	for _, s := range cur.Info(mcpservers.Offered(dir)).Servers {
+		switch {
+		case s.Missing:
+			fmt.Printf("  server     %s isn't added on this machine: add it with jag mcp add %s <url>\n", s.Name, s.Name)
+		case len(s.Tools) == 0:
+			fmt.Printf("  server     %s: none of its tools offered (jag mcp shows them)\n", s.Name)
 		default:
-			fmt.Printf("  server     %s: %s\n", s, strings.Join(byServer[s], ", "))
+			fmt.Printf("  server     %s: %s\n", s.Name, strings.Join(s.Tools, ", "))
 		}
 	}
 	if len(a.Unused) > 0 {
@@ -196,7 +190,11 @@ type agentJSON struct {
 	File        string   `json:"file,omitempty"`
 	Problem     string   `json:"problem,omitempty"`
 	AsksForMore []string `json:"asks_for_more,omitempty"`
-	Online      bool     `json:"online"`
+	// Skills, Tools and Servers are what it can use now, as on the page.
+	Skills  []string            `json:"skills,omitempty"`
+	Tools   []string            `json:"tools,omitempty"`
+	Servers []agents.ServerInfo `json:"servers,omitempty"`
+	Online  bool                `json:"online"`
 }
 
 func listAgents() error {
@@ -209,6 +207,7 @@ func listAgents() error {
 		return err
 	}
 	snap := loadHouse()
+	offered := mcpservers.Offered(dir)
 	var out []agentJSON
 	for _, r := range recs {
 		a := agentJSON{Name: r.Name, Machine: snap.Self.Name, Self: true, Path: r.Path, File: r.File, Online: true}
@@ -216,13 +215,16 @@ func listAgents() error {
 		if err != nil {
 			a.Problem = err.Error()
 		} else {
-			a.Description, a.Model, a.AsksForMore = cur.Agent.Description, cur.Agent.Model, cur.AsksForMore
+			i := cur.Info(offered)
+			a.Description, a.Model, a.AsksForMore = i.Description, i.Model, i.AsksForMore
+			a.Skills, a.Tools, a.Servers = i.Skills, i.Tools, i.Servers
 		}
 		out = append(out, a)
 	}
 	for _, m := range snap.Peers {
 		for _, i := range m.Inventory.Agents {
-			out = append(out, agentJSON{Name: i.Name, Machine: m.Name, Description: i.Description, Model: i.Model, Online: m.Reachable && !m.Incompatible})
+			out = append(out, agentJSON{Name: i.Name, Machine: m.Name, Description: i.Description, Model: i.Model,
+				AsksForMore: i.AsksForMore, Skills: i.Skills, Tools: i.Tools, Servers: i.Servers, Online: m.Reachable && !m.Incompatible})
 		}
 	}
 	if jsonOutput {
@@ -257,6 +259,11 @@ func listAgents() error {
 		fmt.Printf("  agent/%-16s %-20s %s\n", a.Name, model, a.File)
 		if a.Problem != "" {
 			fmt.Printf("    can't be used: %s\n", a.Problem)
+		}
+		for _, s := range a.Servers {
+			if s.Missing {
+				fmt.Printf("    it names the server %s, which isn't added here: add it with jag mcp add %s <url>\n", s.Name, s.Name)
+			}
 		}
 		if len(a.AsksForMore) > 0 {
 			fmt.Printf("    its file asks for more than was added (%s); to allow it, run jag agent add %s\n", strings.Join(a.AsksForMore, ", "), a.Path)
