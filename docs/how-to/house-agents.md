@@ -46,7 +46,7 @@ Pick five dinners for the week, one with fish, none repeated from last week.
 - The text after the second `---` is the agent's instructions.
 
 - `mcpServers`: MCP servers the agent uses, by the name a person added them under, below.
-- `shares`: the shared folders the agent may read, by name, below. Leave it out for all of them.
+- `shares`: the shared folders the agent may read, by name, or a file or folder inside one, such as `family/Recipes`; below. Leave it out for all of them.
 
 Other fields Claude Code reads, such as `color` or `hooks`, are ignored.
 
@@ -56,6 +56,7 @@ An agent can read the house's shared folders ([shared folders](share-folders.md)
 
 - Tools are offered only to models in the house whose runtime says they can call tools, with at least an 8k context. `jag models` shows both. A model that isn't loaded yet, so its context isn't known, gets them too. Any other model gets the instructions and skills, without tools.
 - **`shares` narrows the shared folders to the ones it names**, for any model. The agent is told only of those, and a call to any other share is refused. `shares:` with no names means none.
+- **An entry can be a file or folder inside a share:** `shares: family/Recipes, family/Todo.md`. The agent then uses only those. Reading anything else in the share is refused. Listing or searching the share's top folder shows only the named files and folders.
 - **On a hosted model, an agent reads only the shares its file names.** Files it reads from them go to the provider, outside the house. Naming the shares in the file, and adding it with `jag agent add`, is the choice to send them. `jag agent add` says where the files go, and `jag outbound` keeps each request. An agent on a hosted model that names no shares gets no shared folders. It can still fetch its own skills with `use_skill`.
 
   ```markdown
@@ -70,7 +71,7 @@ An agent can read the house's shared folders ([shared folders](share-folders.md)
 
 - Agents only read: they don't get `write_file` or `delete_file`, even on a writable share.
 - With `read_file` alone, a model has to guess file names. Give it `search` or `list_dir` too (`Grep` or `Glob` in Claude Code's names). The agent is told which shares exist.
-- What `jag agent add` recorded is the most the agent can use. An edit to the file can narrow its tools and applies at once; to give it more, run `jag agent add` again. That includes a share or server it names that it didn't when it was added. `jag agent` marks an agent whose file asks for more.
+- What `jag agent add` recorded is the most the agent can use. An edit to the file can narrow its tools and applies at once; to give it more, run `jag agent add` again. That includes a share or server it names that it didn't when it was added, or a share's whole folder where it named one file. `jag agent` marks an agent whose file asks for more.
 - Every read is in `jag files log`, under `agent/<name>`.
 
 ## MCP servers

@@ -139,17 +139,18 @@ func (c Current) ServerTools(offered map[string][]string) []string {
 	return out
 }
 
-// Shares are the shared folders the agent may read. all: its file names
-// none, so a model in the house may read every share, and a hosted model
-// none. Otherwise names are those its file names now and named when it was
-// added; a hosted model reads only these, as a person chose them for it.
+// Shares are the shared folders the agent may read, as shares entries (a
+// share, or a file or folder in one). all: its file names none, so a model
+// in the house may read every share, and a hosted model none. Otherwise
+// they are the entries its file names now that what was added covers; a
+// hosted model reads only these, as a person chose them for it.
 func (c Current) Shares() (names []string, all bool) {
 	if c.Agent.Shares == nil {
 		return nil, true
 	}
 	names = []string{}
 	for _, s := range c.Agent.Shares {
-		if contains(c.Record.Shares, s) {
+		if coversShare(c.Record.Shares, s) {
 			names = append(names, s)
 		}
 	}

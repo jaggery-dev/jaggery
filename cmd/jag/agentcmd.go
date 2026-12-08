@@ -148,8 +148,8 @@ func printAdded(dir string, snap house.Snapshot, p agents.Pack, a agents.Agent, 
 			for _, h := range houseShares(dir, snap) {
 				have[h.Name] = true
 			}
-			for _, s := range shareNames {
-				if !have[s] {
+			for _, e := range shareNames {
+				if s, _ := agents.SplitShare(e); !have[s] {
 					fmt.Printf("             no share named %s in the house yet: share it with jag share add <folder> --name %s\n", s, s)
 				}
 			}

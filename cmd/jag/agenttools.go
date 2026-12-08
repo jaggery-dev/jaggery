@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -205,9 +206,8 @@ func (t *agentTools) note(shares []string) string {
 	}
 	n := "You can read the folders the house shares, with " + strings.Join(names, ", ") + ". "
 	if t.shares != nil {
-		shares = t.shares
-	}
-	if len(shares) > 0 {
+		n += "You may use only these (a share, or a file or folder in one): " + strings.Join(t.shares, ", ") + ". "
+	} else if len(shares) > 0 {
 		n += "The shares: " + strings.Join(shares, ", ") + ". "
 	}
 	if slices.Contains(names, "search") || slices.Contains(names, "list_dir") {
@@ -255,15 +255,20 @@ func (t *agentTools) run(r *http.Request, call chat.ToolCall) string {
 }
 
 // callNamedShares runs a share tool for an agent whose file names its
-// shares: a call to any other share is refused, and list_shares lists only
-// the named ones.
+// shares, or files and folders in them: a call outside those is refused,
+// and what lists or searches more is cut to them.
 func (t *agentTools) callNamedShares(r *http.Request, call chat.ToolCall) string {
+	allowed := map[string][]string{} // share: paths inside it, "" for all
+	for _, e := range t.shares {
+		share, inside := agents.SplitShare(e)
+		allowed[share] = append(allowed[share], inside)
+	}
+	run := func() string { return t.session.Call(r.Context(), call.Function.Name, call.Function.Arguments) }
 	if call.Function.Name == "list_shares" {
-		out := t.session.Call(r.Context(), call.Function.Name, call.Function.Arguments)
 		var keep []string
-		for _, line := range strings.Split(out, "\n") {
+		for _, line := range strings.Split(run(), "\n") {
 			name, _, ok := strings.Cut(line, ": on ")
-			if ok && slices.Contains(t.shares, name) {
+			if ok && allowed[name] != nil {
 				keep = append(keep, line)
 			}
 		}
@@ -274,12 +279,93 @@ func (t *agentTools) callNamedShares(r *http.Request, call chat.ToolCall) string
 	}
 	var in struct {
 		Share string `json:"share"`
+		Path  string `json:"path"`
 	}
 	_ = json.Unmarshal([]byte(call.Function.Arguments), &in)
-	if !slices.Contains(t.shares, in.Share) {
-		return fmt.Sprintf("This agent can't read the share %q. It may read: %s.", in.Share, strings.Join(t.shares, ", "))
+	bases, ok := allowed[in.Share]
+	if !ok {
+		return fmt.Sprintf("This agent can't use the share %q. It may use: %s.", in.Share, strings.Join(t.shares, ", "))
 	}
-	return t.session.Call(r.Context(), call.Function.Name, call.Function.Arguments)
+	p := cleanSharePath(in.Path)
+	if slices.ContainsFunc(bases, func(b string) bool { return agents.Within(b, p) }) {
+		return run()
+	}
+	refused := fmt.Sprintf("This agent can't use %s in %s. It may use: %s.", orTop(p), in.Share, strings.Join(t.shares, ", "))
+	// Above what it may use, a listing or a search is cut to it.
+	above := slices.ContainsFunc(bases, func(b string) bool { return agents.Within(p, b) })
+	if !above {
+		return refused
+	}
+	inside := func(entry string) bool {
+		return slices.ContainsFunc(bases, func(b string) bool { return agents.Within(b, entry) || agents.Within(entry, b) })
+	}
+	switch call.Function.Name {
+	case "list_dir":
+		return cutListing(run(), p, inside)
+	case "search":
+		return cutSearch(run(), func(match string) bool {
+			return slices.ContainsFunc(bases, func(b string) bool { return agents.Within(b, match) })
+		})
+	}
+	return refused
+}
+
+// cleanSharePath is a path inside a share as the agent's entries write it:
+// no leading or trailing slash, "" for the top.
+func cleanSharePath(p string) string {
+	p = strings.Trim(path.Clean("/"+p), "/")
+	return p
+}
+
+func orTop(p string) string {
+	if p == "" {
+		return "the top folder"
+	}
+	return p
+}
+
+// cutListing keeps the lines of a list_dir reply for entries the agent may
+// see: its header and notes, and the entries keep says yes to.
+func cutListing(out, dir string, keep func(string) bool) string {
+	var b strings.Builder
+	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+		name, _, found := strings.Cut(line, "  ")
+		if !found || strings.HasPrefix(line, "(") {
+			b.WriteString(line + "\n") // the header, or a note
+			continue
+		}
+		entry := strings.TrimSuffix(name, "/")
+		if dir != "" {
+			entry = dir + "/" + entry
+		}
+		if keep(entry) {
+			b.WriteString(line + "\n")
+		}
+	}
+	return b.String()
+}
+
+// cutSearch keeps the matches of a search reply in files the agent may use.
+func cutSearch(out string, keep func(string) bool) string {
+	var b strings.Builder
+	n := 0
+	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+		p, isName := strings.CutSuffix(line, " (name)")
+		if !isName {
+			var ok bool
+			if p, _, ok = strings.Cut(line, ":"); !ok {
+				continue
+			}
+		}
+		if keep(p) {
+			b.WriteString(line + "\n")
+			n++
+		}
+	}
+	if n == 0 {
+		return "Nothing matches in the files this agent may use."
+	}
+	return b.String()
 }
 
 // replyBuffer keeps a model's reply to one round, for the agent's machine to

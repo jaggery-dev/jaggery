@@ -216,7 +216,7 @@ func moreThan(r Record, a Agent) []string {
 		}
 	}
 	for _, s := range a.Shares {
-		if !contains(r.Shares, s) {
+		if !coversShare(r.Shares, s) {
 			more = append(more, "share "+s)
 		}
 	}
