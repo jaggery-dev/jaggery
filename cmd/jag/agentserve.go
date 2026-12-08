@@ -196,12 +196,10 @@ func agentBody(body []byte, model, instructions string) ([]byte, int, error) {
 	if err := json.Unmarshal(body, &req); err != nil {
 		return nil, http.StatusBadRequest, fmt.Errorf("the request isn't JSON: %v", err)
 	}
-	for _, key := range []string{"tools", "functions"} {
-		if raw, ok := req[key]; ok {
-			var list []json.RawMessage
-			if json.Unmarshal(raw, &list) == nil && len(list) > 0 {
-				return nil, http.StatusBadRequest, fmt.Errorf("an agent doesn't take the app's tools: send the request without tools, or pick a model directly")
-			}
+	if raw, ok := req["functions"]; ok {
+		var list []json.RawMessage
+		if json.Unmarshal(raw, &list) == nil && len(list) > 0 {
+			return nil, http.StatusBadRequest, fmt.Errorf("an agent takes the app's tools in \"tools\", not the older \"functions\": send them as tools")
 		}
 	}
 	var msgs []json.RawMessage

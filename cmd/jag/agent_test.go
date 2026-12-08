@@ -107,7 +107,7 @@ func TestAgentRefusals(t *testing.T) {
 		status     int
 		msg        string
 	}{
-		{"app tools", `{"model":"agent/kitchen","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"f"}}]}`, http.StatusBadRequest, "doesn't take the app's tools"},
+		{"old functions", `{"model":"agent/kitchen","messages":[{"role":"user","content":"hi"}],"functions":[{"name":"f"}]}`, http.StatusBadRequest, "send them as tools"},
 		{"no messages", `{"model":"agent/kitchen","messages":[]}`, http.StatusBadRequest, "no messages"},
 		{"unknown agent", `{"model":"agent/garden","messages":[{"role":"user","content":"hi"}]}`, http.StatusNotFound, `garden\" in the house: jag agent lists them`},
 	}

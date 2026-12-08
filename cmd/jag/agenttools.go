@@ -78,6 +78,8 @@ type agentTools struct {
 	offer   []chat.Tool
 	cur     agents.Current
 	looked  []string
+	// leftOut are app tools named like the agent's own, so not offered.
+	leftOut []string
 	app     string // for jag agent log
 
 	// MCP servers added with jag mcp add: the tools offered, by the name the
@@ -298,21 +300,51 @@ func agentRounds(w http.ResponseWriter, r *http.Request, body []byte, entry acti
 	delete(req, "stream_options")
 	entry.Stream = false
 
-	offerRaw, _ := json.Marshal(tools.offer)
+	// The app's own tools are offered too, and calls to them go back to
+	// the app to run. One named like an agent's tool is left out: the
+	// agent's is the one the model is told about.
+	own := map[string]bool{}
+	var offer []json.RawMessage
+	for _, t := range tools.offer {
+		own[t.Function.Name] = true
+		raw, _ := json.Marshal(t)
+		offer = append(offer, raw)
+	}
+	appTools := map[string]bool{}
+	var appOffer []json.RawMessage
+	_ = json.Unmarshal(req["tools"], &appOffer)
+	for _, raw := range appOffer {
+		var t chat.Tool
+		if json.Unmarshal(raw, &t) != nil || t.Function.Name == "" {
+			continue
+		}
+		if own[t.Function.Name] {
+			tools.leftOut = append(tools.leftOut, t.Function.Name)
+			continue
+		}
+		appTools[t.Function.Name] = true
+		offer = append(offer, raw)
+	}
+	choice, hasChoice := req["tool_choice"]
+
+	offerRaw, _ := json.Marshal(offer)
 	used := chat.Tokens(string(body), agentRatio) + chat.Tokens(string(offerRaw), agentRatio)
 	turns := tools.cur.Agent.MaxTurns
 	if turns <= 0 {
 		turns = agents.DefaultMaxTurns
 	}
-	offer := tools.offer
 	for round := 0; ; round++ {
 		if round == turns || used >= b.Prompt()-256 {
 			offer = nil // enough looking, or no more room: answer now
 		}
 		if len(offer) > 0 {
 			req["tools"], _ = json.Marshal(offer)
+			if hasChoice {
+				req["tool_choice"] = choice
+			}
 		} else {
 			delete(req, "tools")
+			delete(req, "tool_choice")
 		}
 		req["messages"], _ = json.Marshal(msgs)
 		out, _ := json.Marshal(req)
@@ -336,7 +368,21 @@ func agentRounds(w http.ResponseWriter, r *http.Request, body []byte, entry acti
 		}
 		calls := reply.Choices[0].Message.ToolCalls
 		if len(calls) == 0 || len(offer) == 0 {
-			agentAnswer(w, rec.body.Bytes(), stream.Stream, stream.Options.IncludeUsage, tools)
+			agentAnswer(w, rec.body.Bytes(), stream.Stream, stream.Options.IncludeUsage, tools, nil)
+			return
+		}
+		// Calls to the app's tools go back to it, as any model's would. The
+		// agent's own calls in the same reply are dropped, not run: the app's
+		// next request carries only its own results, and the model asks
+		// again if it still needs them.
+		var forApp []chat.ToolCall
+		for _, call := range calls {
+			if appTools[call.Function.Name] {
+				forApp = append(forApp, call)
+			}
+		}
+		if len(forApp) > 0 {
+			agentAnswer(w, rec.body.Bytes(), stream.Stream, stream.Options.IncludeUsage, tools, forApp)
 			return
 		}
 		said := reply.Choices[0].Message.Content
@@ -357,24 +403,41 @@ func agentRounds(w http.ResponseWriter, r *http.Request, body []byte, entry acti
 	}
 }
 
-// agentAnswer sends the final reply to the app: as JSON, or as a stream if
-// the app asked for one.
-func agentAnswer(w http.ResponseWriter, raw []byte, stream, usage bool, tools *agentTools) {
+// agentAnswer sends the model's reply to the app: as JSON, or as a stream
+// if the app asked for one. forApp, if any, are the calls to the app's own
+// tools, which replace the reply's tool calls.
+func agentAnswer(w http.ResponseWriter, raw []byte, stream, usage bool, tools *agentTools, forApp []chat.ToolCall) {
 	var reply map[string]any
 	_ = json.Unmarshal(raw, &reply)
 	note := map[string]any{"agent": tools.cur.Record.Name, "looked": nonNil(tools.looked)}
+	if len(tools.leftOut) > 0 {
+		note["left_out"] = tools.leftOut
+	}
+	var text, finish string
+	var msg map[string]any
+	if choices, _ := reply["choices"].([]any); len(choices) > 0 {
+		c, _ := choices[0].(map[string]any)
+		msg, _ = c["message"].(map[string]any)
+		text, _ = msg["content"].(string)
+		finish, _ = c["finish_reason"].(string)
+		if len(forApp) > 0 && msg != nil {
+			for i := range forApp {
+				if forApp[i].ID == "" {
+					forApp[i].ID = fmt.Sprintf("call_%d", i)
+				}
+				forApp[i].Type = "function"
+			}
+			msg["tool_calls"] = forApp
+			c["finish_reason"], finish = "tool_calls", "tool_calls"
+		} else if msg != nil {
+			delete(msg, "tool_calls")
+		}
+	}
 	if !stream {
 		reply["jaggery"] = note
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(reply)
 		return
-	}
-	var text, finish string
-	if choices, _ := reply["choices"].([]any); len(choices) > 0 {
-		c, _ := choices[0].(map[string]any)
-		msg, _ := c["message"].(map[string]any)
-		text, _ = msg["content"].(string)
-		finish, _ = c["finish_reason"].(string)
 	}
 	if finish == "" {
 		finish = "stop"
@@ -391,6 +454,14 @@ func agentAnswer(w http.ResponseWriter, raw []byte, stream, usage bool, tools *a
 		_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
 	}
 	chunk([]any{map[string]any{"index": 0, "delta": map[string]any{"role": "assistant", "content": text}, "finish_reason": nil}}, nil)
+	if len(forApp) > 0 {
+		var deltas []any
+		for i, call := range forApp {
+			deltas = append(deltas, map[string]any{"index": i, "id": call.ID, "type": "function",
+				"function": map[string]any{"name": call.Function.Name, "arguments": call.Function.Arguments}})
+		}
+		chunk([]any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": deltas}, "finish_reason": nil}}, nil)
+	}
 	chunk([]any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": finish}}, map[string]any{"jaggery": note})
 	if u, ok := reply["usage"]; ok && usage {
 		chunk([]any{}, map[string]any{"usage": u})
