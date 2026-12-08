@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jaggery-dev/jaggery/internal/activity"
+	"github.com/jaggery-dev/jaggery/internal/agents"
 	"github.com/jaggery-dev/jaggery/internal/airuntime"
 	"github.com/jaggery-dev/jaggery/internal/apps"
 	"github.com/jaggery-dev/jaggery/internal/compat"
@@ -116,6 +117,10 @@ type Report struct {
 	// Shares are the folders this machine lends to models and agents
 	//: names only, never paths. Set by the running agent.
 	Shares []shares.Info `json:"shares,omitempty"`
+	// Agents are the agents added on this machine (jag agent add), which it
+	// serves for the house as agent/<name>: names, descriptions and models,
+	// never paths. Set by the running agent.
+	Agents []agents.Info `json:"agents,omitempty"`
 	// Inbound is the last dial-back from a peer: can the house reach this
 	// machine's ports? Set by the running agent, nil until checked.
 	Inbound *reach.Report `json:"inbound,omitempty"`

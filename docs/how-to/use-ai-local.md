@@ -12,6 +12,8 @@
 
 Works with Open WebUI, LibreChat, Continue and anything else that speaks the OpenAI API. `ai.local` serves `GET /v1/models`, `POST /v1/chat/completions` (streamed or not) and `POST /v1/embeddings`, so apps that search your documents can use the house's embedding models too.
 
+`/v1/models` also lists the house's agents, as `agent/<name>`: a model with instructions and skills set up at a terminal. See [Give the house a ready-made agent](house-agents.md).
+
 ## Apps that only speak Ollama
 
 Some apps connect to Ollama itself rather than the OpenAI API: Open WebUI's Ollama connection, Home Assistant's Ollama integration, many editor and notes plugins. Give them `http://ai.local:7373` (or `http://ai.local`) where they ask for Ollama's address, without `/v1`.

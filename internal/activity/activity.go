@@ -38,6 +38,10 @@ type Entry struct {
 	App   string `json:"app,omitempty"`
 	User  string `json:"user,omitempty"`
 	Model string `json:"model"`
+	// Agent is the agent the app asked for (agent/<name>); Model is then
+	// the model the agent used, or empty where the request was passed to
+	// the machine that has the agent.
+	Agent string `json:"agent,omitempty"`
 	// API is the kind of request when it isn't OpenAI chat: "embeddings",
 	// or Ollama's own ("ollama/chat", "ollama/embed", …).
 	API string `json:"api,omitempty"`

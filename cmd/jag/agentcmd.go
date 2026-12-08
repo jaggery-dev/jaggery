@@ -1,0 +1,242 @@
+package main
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/jaggery-dev/jaggery/internal/agents"
+	"github.com/jaggery-dev/jaggery/internal/house"
+	"github.com/jaggery-dev/jaggery/internal/identity"
+	"github.com/jaggery-dev/jaggery/internal/router"
+	"github.com/jaggery-dev/jaggery/internal/shares"
+)
+
+const agentHelp = `usage: jag agent                  agents on ai.local, house-wide
+       jag agent add <path>       offer the agents in a file or folder on this machine
+       jag agent remove <name>    stop offering an agent (its files are untouched)
+
+An agent is a model with instructions and skills, written as a Claude Code
+agent file (agents/<name>.md) with Agent Skills folders
+(skills/<name>/SKILL.md). The path is one agent file, a folder holding agents/
+and skills/ (a Claude Code plugin), or a folder holding .claude/.
+
+Apps use an agent as the model agent/<name> on http://ai.local/v1, from any
+machine in the house. Its files are read for every request, so edits apply at
+once. Tools and MCP servers named in an agent's file are not used yet.
+
+Agents are added and removed only on the machine that holds their files.
+`
+
+func agentCmd(args []string) error {
+	if len(args) == 0 || args[0] == "list" || args[0] == "ls" {
+		if len(args) > 1 {
+			return usagef("usage: jag agent list")
+		}
+		return listAgents()
+	}
+	if isHelpFlag(args[0]) {
+		fmt.Print(agentHelp)
+		return nil
+	}
+	if jsonOutput {
+		return errJSONNotHere("jag agent " + args[0])
+	}
+	dir, err := identity.StateDir()
+	if err != nil {
+		return err
+	}
+	switch args[0] {
+	case "add":
+		if len(args) != 2 {
+			return usagef("usage: jag agent add <path>")
+		}
+		p, recs, err := agents.Add(dir, args[1], time.Now())
+		if err != nil {
+			return err
+		}
+		snap := loadHouse()
+		for i, a := range p.Agents {
+			if i > 0 {
+				fmt.Println()
+			}
+			printAdded(dir, snap, p, a, recs[i])
+		}
+		for _, s := range p.Servers {
+			fmt.Printf("\nthe folder's .mcp.json names the server %q; it is not used\n", s.Name)
+		}
+		return nil
+	case "remove", "rm":
+		if len(args) != 2 {
+			return usagef("usage: jag agent remove <name>")
+		}
+		if err := agents.Remove(dir, args[1]); err != nil {
+			return err
+		}
+		fmt.Printf("stopped offering agent/%s; its files are untouched\n", args[1])
+		return nil
+	}
+	return usagef("unknown agent command %q\n\n%s", args[0], agentHelp)
+}
+
+// printAdded says what an added agent is and what it will use.
+func printAdded(dir string, snap house.Snapshot, p agents.Pack, a agents.Agent, r agents.Record) {
+	fmt.Printf("added agent/%s from %s\n", a.Name, a.Path)
+	fmt.Printf("  %s\n", a.Description)
+	if a.Model == "" {
+		fmt.Println("  model      the house's default")
+	} else {
+		fmt.Printf("  model      %s\n", a.Model)
+		// With no house seen yet (jag up hasn't run), there's nothing to check.
+		if snap.Self.MachineID != "" && !houseHasModel(snap, a.Model) {
+			fmt.Printf("             no machine in the house offers %s now; requests fail until one does\n", a.Model)
+		}
+	}
+	if len(a.Skills) > 0 {
+		fmt.Printf("  skills     %s\n", strings.Join(a.Skills, ", "))
+		cur := agents.Current{Agent: a}
+		for _, s := range a.Skills {
+			cur.Skills = append(cur.Skills, p.Skills[s])
+		}
+		if _, left := cur.Instructions(); len(left) > 0 {
+			fmt.Printf("             too long to fit with the rest, so left out: %s\n", strings.Join(left, ", "))
+		}
+	}
+	var later []string
+	if r.Tools != nil {
+		later = append(later, "tools "+orNone(r.Tools))
+	}
+	if len(r.Servers) > 0 {
+		later = append(later, "MCP servers "+strings.Join(r.Servers, ", "))
+	}
+	if len(later) > 0 {
+		fmt.Printf("  not used yet: %s\n", strings.Join(later, "; "))
+	}
+	if len(a.Unused) > 0 {
+		fmt.Printf("  not read here: %s\n", strings.Join(a.Unused, ", "))
+	}
+	for _, n := range a.Notes {
+		fmt.Printf("  note: %s\n", n)
+	}
+	if s, ok := writableShareHolding(dir, a.Path); ok {
+		fmt.Printf("  warning: %s is in the writable share %q, so models and agents can change these instructions. Share it read-only if only people should.\n", filepath.Base(a.Path), s)
+	}
+	fmt.Printf("apps reach it as the model agent/%s on http://ai.local/v1\n", a.Name)
+}
+
+func orNone(list []string) string {
+	if len(list) == 0 {
+		return "none"
+	}
+	return strings.Join(list, ", ")
+}
+
+// houseHasModel says whether a model on ai.local, or an allowed hosted
+// model, has the name.
+func houseHasModel(snap house.Snapshot, model string) bool {
+	for _, m := range append(router.MergedModels(snap.All()), hostedModels()...) {
+		if m.ID == model {
+			return true
+		}
+	}
+	return false
+}
+
+// writableShareHolding names the writable share a file is in, if any.
+func writableShareHolding(dir, file string) (string, bool) {
+	list, err := shares.Load(dir)
+	if err != nil {
+		return "", false
+	}
+	for _, s := range list {
+		if !s.Writable {
+			continue
+		}
+		if rel, err := filepath.Rel(s.Path, file); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return s.Name, true
+		}
+	}
+	return "", false
+}
+
+// agentJSON is one agent in jag agent --json. Paths and problems are set
+// only for this machine's agents: the rest of the house never sees them.
+type agentJSON struct {
+	Name        string   `json:"name"`
+	Machine     string   `json:"machine"`
+	Self        bool     `json:"self,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Model       string   `json:"model,omitempty"`
+	Path        string   `json:"path,omitempty"`
+	File        string   `json:"file,omitempty"`
+	Problem     string   `json:"problem,omitempty"`
+	AsksForMore []string `json:"asks_for_more,omitempty"`
+	Online      bool     `json:"online"`
+}
+
+func listAgents() error {
+	dir, err := identity.StateDir()
+	if err != nil {
+		return err
+	}
+	recs, err := agents.LoadRecords(dir)
+	if err != nil {
+		return err
+	}
+	snap := loadHouse()
+	var out []agentJSON
+	for _, r := range recs {
+		a := agentJSON{Name: r.Name, Machine: snap.Self.Name, Self: true, Path: r.Path, File: r.File, Online: true}
+		cur, err := agents.Open(r)
+		if err != nil {
+			a.Problem = err.Error()
+		} else {
+			a.Description, a.Model, a.AsksForMore = cur.Agent.Description, cur.Agent.Model, cur.AsksForMore
+		}
+		out = append(out, a)
+	}
+	for _, m := range snap.Peers {
+		for _, i := range m.Inventory.Agents {
+			out = append(out, agentJSON{Name: i.Name, Machine: m.Name, Description: i.Description, Model: i.Model, Online: m.Reachable && !m.Incompatible})
+		}
+	}
+	if jsonOutput {
+		if out == nil {
+			out = []agentJSON{}
+		}
+		return emitJSON(map[string]any{"agents": out})
+	}
+
+	fmt.Println("on this machine:")
+	if len(recs) == 0 {
+		fmt.Println("  no agents (jag agent add <path>)")
+	}
+	others := 0
+	for _, a := range out {
+		if !a.Self {
+			if others == 0 {
+				fmt.Println("\nelsewhere in the house:")
+			}
+			others++
+			state := ""
+			if !a.Online {
+				state = "  (offline)"
+			}
+			fmt.Printf("  agent/%-16s on %s%s\n", a.Name, a.Machine, state)
+			continue
+		}
+		model := a.Model
+		if model == "" {
+			model = "default model"
+		}
+		fmt.Printf("  agent/%-16s %-20s %s\n", a.Name, model, a.File)
+		if a.Problem != "" {
+			fmt.Printf("    can't be used: %s\n", a.Problem)
+		}
+		if len(a.AsksForMore) > 0 {
+			fmt.Printf("    its file asks for more than was added (%s); to allow it, run jag agent add %s\n", strings.Join(a.AsksForMore, ", "), a.Path)
+		}
+	}
+	return nil
+}

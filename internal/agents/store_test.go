@@ -1,0 +1,185 @@
+package agents
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+var added = time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+
+func TestAddListRemove(t *testing.T) {
+	state, folder := t.TempDir(), t.TempDir()
+	write(t, folder, map[string]string{
+		"agents/kitchen.md":         "---\nname: kitchen\ndescription: Plans meals.\nmodel: qwen3:8b\nskills: meal-plan\nmcpServers: weather\ntools: Read, mcp__weather__forecast\n---\nHelp.\n",
+		"agents/homework.md":        helperFile,
+		"skills/meal-plan/SKILL.md": mealPlan,
+	})
+	p, recs, err := Add(state, folder, added)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Agents) != 2 || len(recs) != 2 {
+		t.Fatalf("pack %d agents, %d records", len(p.Agents), len(recs))
+	}
+	list, err := LoadRecords(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Record{
+		{Name: "homework", Path: folder, File: filepath.Join(folder, "agents", "homework.md"), AddedAt: added},
+		{Name: "kitchen", Path: folder, File: filepath.Join(folder, "agents", "kitchen.md"), Servers: []string{"weather"}, Tools: []string{"read_file", "mcp__weather__forecast"}, AddedAt: added},
+	}
+	if !reflect.DeepEqual(list, want) {
+		t.Errorf("records\n%#v\nwant\n%#v", list, want)
+	}
+	if info, err := os.Stat(filepath.Join(state, File)); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("agents.json: %v, %v", info, err)
+	}
+
+	infos := Infos(state)
+	if len(infos) != 2 || infos[1] != (Info{Name: "kitchen", Description: "Plans meals.", Model: "qwen3:8b"}) {
+		t.Errorf("infos %#v", infos)
+	}
+
+	if err := Remove(state, "homework"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := Find(state, "homework"); ok {
+		t.Error("homework still found after remove")
+	}
+	if _, ok := Find(state, "kitchen"); !ok {
+		t.Error("kitchen gone after removing homework")
+	}
+	if _, err := os.Stat(filepath.Join(folder, "agents", "homework.md")); err != nil {
+		t.Errorf("remove touched the file: %v", err)
+	}
+	if err := Remove(state, "homework"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("second remove: %v", err)
+	}
+}
+
+func TestAddRefusesSameNameFromElsewhere(t *testing.T) {
+	state, a, b := t.TempDir(), t.TempDir(), t.TempDir()
+	write(t, a, map[string]string{"agents/homework.md": helperFile})
+	write(t, b, map[string]string{"agents/homework.md": helperFile})
+	if _, _, err := Add(state, a, added); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := Add(state, b, added)
+	if err == nil || !strings.Contains(err.Error(), "jag agent remove homework") {
+		t.Errorf("err = %v", err)
+	}
+	if _, _, err := Add(state, a, added.Add(time.Hour)); err != nil {
+		t.Errorf("adding the same folder again: %v", err)
+	}
+	if r, _ := Find(state, "homework"); !r.AddedAt.Equal(added.Add(time.Hour)) {
+		t.Errorf("re-add didn't update the record: %v", r.AddedAt)
+	}
+}
+
+func TestOpenAsksForMore(t *testing.T) {
+	front := func(extra string) string {
+		return "---\nname: kitchen\ndescription: Plans meals.\n" + extra + "---\nHelp.\n"
+	}
+	cases := []struct {
+		name, before, after string
+		more                []string
+	}{
+		{"unchanged", "mcpServers: weather\ntools: Read\n", "mcpServers: weather\ntools: Read\n", nil},
+		{"narrowed", "mcpServers: weather, notes\ntools: Read, Grep\n", "mcpServers: weather\ntools: Read\n", nil},
+		{"new server", "mcpServers: weather\n", "mcpServers: weather, notes\n", []string{"server notes"}},
+		{"new tool", "tools: Read\n", "tools: Read, Grep\n", []string{"tool search"}},
+		{"tools list dropped", "tools: Read\n", "", []string{"every tool (the file no longer lists its tools)"}},
+		{"no tools list before", "", "tools: Read\n", nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			state, folder := t.TempDir(), t.TempDir()
+			write(t, folder, map[string]string{"agents/kitchen.md": front(c.before)})
+			if _, _, err := Add(state, folder, added); err != nil {
+				t.Fatal(err)
+			}
+			write(t, folder, map[string]string{"agents/kitchen.md": front(c.after)})
+			r, _ := Find(state, "kitchen")
+			cur, err := Open(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(cur.AsksForMore, c.more) {
+				t.Errorf("asks for more %#v, want %#v", cur.AsksForMore, c.more)
+			}
+		})
+	}
+}
+
+func TestOpenReadsEdits(t *testing.T) {
+	state, folder := t.TempDir(), t.TempDir()
+	write(t, folder, map[string]string{"agents/kitchen.md": kitchenFile, "skills/meal-plan/SKILL.md": mealPlan})
+	if _, _, err := Add(state, folder, added); err != nil {
+		t.Fatal(err)
+	}
+	write(t, folder, map[string]string{"agents/kitchen.md": strings.Replace(kitchenFile, "Help.", "Answer in French.", 1)})
+	r, _ := Find(state, "kitchen")
+	cur, err := Open(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cur.Agent.Instructions != "Answer in French." || len(cur.Skills) != 1 || cur.Skills[0].Name != "meal-plan" {
+		t.Errorf("got %+v", cur)
+	}
+
+	write(t, folder, map[string]string{"agents/kitchen.md": strings.Replace(kitchenFile, "name: kitchen", "name: cooking", 1)})
+	if _, err := Open(r); err == nil || !strings.Contains(err.Error(), "no longer names the agent") {
+		t.Errorf("renamed agent: %v", err)
+	}
+	if infos := Infos(state); len(infos) != 0 {
+		t.Errorf("an agent that can't be opened was offered: %v", infos)
+	}
+	os.Remove(filepath.Join(folder, "agents", "kitchen.md"))
+	if _, err := Open(r); err == nil {
+		t.Error("a missing file opened")
+	}
+}
+
+func TestInstructions(t *testing.T) {
+	skill := func(name string, size int) Skill {
+		return Skill{Name: name, Description: "Use for " + name + ".", Body: strings.Repeat("x", size)}
+	}
+	cases := []struct {
+		name         string
+		instructions string
+		skills       []Skill
+		want         []string // in order
+		left         []string
+	}{
+		{"instructions only", "Help.", nil, []string{"Help."}, nil},
+		{"skills after instructions", "Help.", []Skill{skill("a", 10), skill("b", 10)}, []string{"Help.", "# Skills", "## a", "Use for a.", "## b"}, nil},
+		{"skills with no instructions", "", []Skill{skill("a", 10)}, []string{"# Skills", "## a"}, nil},
+		{"a skill too big is left out, later ones still fit", "Help.", []Skill{skill("a", 10), skill("big", SkillChars), skill("c", 10)}, []string{"## a", "## c"}, []string{"big"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cur := Current{Agent: Agent{Instructions: c.instructions}, Skills: c.skills}
+			text, left := cur.Instructions()
+			at := 0
+			for _, w := range c.want {
+				i := strings.Index(text[at:], w)
+				if i < 0 {
+					t.Fatalf("%q not found after position %d in:\n%s", w, at, text)
+				}
+				at += i + len(w)
+			}
+			if !reflect.DeepEqual(left, c.left) {
+				t.Errorf("left %v, want %v", left, c.left)
+			}
+			if strings.Contains(text, "## big") {
+				t.Error("the skill that didn't fit went in")
+			}
+		})
+	}
+}

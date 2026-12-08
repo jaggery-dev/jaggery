@@ -149,6 +149,9 @@ func (p *Provider) validate() error {
 	if p.Name == "" || strings.ContainsAny(p.Name, "/ ") {
 		return errors.New("needs a name without spaces or slashes")
 	}
+	if p.Name == "agent" {
+		return errors.New(`can't be named "agent": agent/<name> is kept for the house's agents (jag agent)`)
+	}
 	u, err := url.Parse(p.BaseURL)
 	if err != nil || u.Host == "" {
 		return fmt.Errorf("base_url %q is not a URL", p.BaseURL)

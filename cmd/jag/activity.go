@@ -292,6 +292,12 @@ func showActivity(args []string) error {
 			tools += " · passed over " + strings.Join(e.Paused, ", ") + " (paused)"
 		}
 		model := e.Model
+		if e.Agent != "" {
+			model = "agent/" + e.Agent
+			if e.Model != "" {
+				model += " (" + e.Model + ")"
+			}
+		}
 		if e.API != "" {
 			model += " (" + e.API + ")"
 		}
