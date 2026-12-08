@@ -20,6 +20,7 @@ Jaggery is one Go binary, `jag`, with no cgo and five direct dependencies (see `
 |---|---|
 | `cmd/jag` | Commands, the agent's HTTP handlers, and the wiring between packages |
 | `internal/activity` | The AI activity log, a file per day |
+| `internal/agents` | Reads ready-made agents: Claude Code agent files and Agent Skills folders ([house-agents.md](../../tech-specs/house-agents.md)) |
 | `internal/airuntime` | Finds Ollama, LM Studio, llama.cpp and vLLM on this machine (default ports and `runtimes.json`), and their models |
 | `internal/apps` | Recognises web apps (the fingerprint catalog), **the easiest place to start** |
 | `internal/compat` | Protocol ranges between versions, and state-file schema migrations |
