@@ -111,7 +111,12 @@ When the agent has tools, the machine holding it runs them before the app sees a
 
 The files are read for every request, so an edit to the instructions or a skill applies to the next one. If the machine holding the agent is away, requests for it fail and say which machine to check.
 
-An agent doesn't take an app's own tools: a request that offers tools is refused. Pick the model directly for that.
+An app can send its own tools too, as coding agents and some chat apps do. The model is offered them alongside the agent's. When it calls one of the app's tools, the call goes back to the app to run, as it would from any model, and the app sends the result in its next request. Some things to know:
+
+- **The agent's own tool names win.** If an app's tool has the same name as one of the agent's, such as `read_file`, the app's isn't offered. The `jaggery` field lists it under `left_out`.
+- **When a reply mixes the two**, only the app's calls are sent back. The agent's calls in that reply aren't run, and the model asks for them again if it still needs them.
+- **The agent's earlier looking isn't kept.** What the agent looked at before calling the app's tool isn't in the history the app sends back. A small model can lose track of it. If that matters, pick the model directly.
+- Tools must come in `tools`. The older `functions` field is refused.
 
 ## What to know
 

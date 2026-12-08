@@ -112,7 +112,7 @@ The file says what the agent is; a person decides what it can reach.
 
 - **The app's messages come after the agent's instructions.** An app's own system message is kept, after the agent's. The conversation is the app's: Jaggery doesn't trim or summarise it.
 - **Fitting:** sizes are estimated at four characters a token. If the agent's instructions, skills and tool definitions and the app's messages don't fit the model's context, the request is refused with the sizes and the context, and the app sees it as a normal API error. This needs the context each runtime really loads a model with, which the inventory doesn't report yet (H1, [#15](https://github.com/jaggery-dev/jaggery/issues/15)). Until it does, the request is sent and the runtime's own error is passed on.
-- **The app's own tools:** proposed, refused for now (decision 4).
+- **The app's own tools:** offered with the agent's; calls to them go back to the app (decision 4).
 - **Which models get tools:** as for the house chat, a house model whose runtime reports it can call tools, with at least an 8k context; a hosted model gets only `use_skill`. Any other model gets the instructions and the skills that fit, with no tools.
 - **Tool rounds aren't streamed.** The app sees the final answer stream in, after the rounds. Which tools were called goes in a `jaggery` field next to the answer, which apps ignore.
 - **Hosted models:** an agent can use an allowed hosted model. It then gets no share tools and no skills from the shares, so the house's files don't leave through it. Its own folder's skills and its MCP servers are sent, because a person picked both for this agent. The whole request is in `jag outbound`, as any hosted request is.
@@ -131,7 +131,7 @@ The inventory gains an optional `agents` list (name, description, model, and for
 1. **The format.** Decided: Claude Code subagent files and Agent Skills folders. Agent Skills is an open format read by many tools; the subagent file is the most widely copied way to put a model, tools and skills together. goose recipes and Docker cagent files were the other candidates; each is tied to one tool, as Claude's is, and fewer agents are written in them.
 2. **Where an agent lives.** Options: (a) on the machine it was added on, routed like a model; (b) copied to every machine. Proposed: **(a)**. It uses routing that already exists and needs no new kind of house data, like shares. The folder can be in a share for editing from anywhere.
 3. **How apps reach an agent.** Options: (a) as a model, `agent/<name>`, on `/v1/chat/completions`; (b) a new endpoint; (c) as an MCP tool. Proposed: **(a)**. Every app that can pick a model can use it with no change. `agent/` can't clash with Ollama names, which use `:`; an agent whose name matches a model already on `ai.local` is refused when it is added.
-4. **The app's own tools in a request to an agent.** Options: (a) refuse, with "agent/kitchen brings its own tools: send the request without tools, or pick the model directly"; (b) offer both sets, run the agent's, and hand the app's calls back to it. Proposed: **(a)** for now. With (b), the agent's own rounds aren't in the history the app sends back, and a small model loses track. Revisit in M7 with apps that need it.
+4. **The app's own tools in a request to an agent.** Options: (a) refuse, with "agent/kitchen brings its own tools: send the request without tools, or pick the model directly"; (b) offer both sets, run the agent's, and hand the app's calls back to it. Decided: **(b)**, so coding agents and chat apps with tools can use an agent. The agent's own rounds aren't in the history the app sends back, and a small model can lose track; the how-to says so. An app tool named like one of the agent's is left out, and listed in the reply's `jaggery` field. When a reply mixes the two, only the app's calls go back; the agent's aren't run.
 5. **Local (stdio) MCP servers.** Decided: **not run by Jaggery.** A person can run one behind an HTTP bridge of their choice and add that. Running servers means installing and updating programs, which Jaggery doesn't do.
 6. **Who can use an agent.** Proposed: **everyone on the home network**, like `ai.local` today. Per-person agents wait for keys (K1, [#14](https://github.com/jaggery-dev/jaggery/issues/14)). `jag mcp allow` says this when it allows a write tool.
 7. **No content checks.** Tool results and arguments are not inspected or filtered ([decisions.md](decisions.md#agents-and-content-cmdjagmcpgo-internalshares-internalhosted)). A server's text can steer the model (prompt injection); that is documented, and limited by read-only defaults and the recorded tool list.
@@ -150,7 +150,7 @@ The inventory gains an optional `agents` list (name, description, model, and for
 
 ## Questions to settle in M7
 
-- Do apps that send their own tools (decision 4) matter enough to hand calls back to them?
+- With apps that send their own tools (decision 4), does a small model lose track of what the agent looked at?
 - Is a fixed tool list per server too strict for servers that change their tools often?
 - Should agents be able to write to writable shares, with every change undoable as it is for other MCP clients?
 - Should `jag agent log` keep arguments for servers outside the house, the way `jag outbound` keeps hosted requests word for word?

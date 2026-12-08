@@ -244,3 +244,83 @@ func TestAgentToolsNote(t *testing.T) {
 		t.Error("a note with only use_skill")
 	}
 }
+
+// An app's own tools are offered with the agent's; a call to one goes back
+// to the app to run, as a model's would, and the agent's own are run here.
+func TestAgentRoundsWithTheAppsTools(t *testing.T) {
+	const appTools = `"tools":[{"type":"function","function":{"name":"add_to_list","parameters":{"type":"object"}}},` +
+		`{"type":"function","function":{"name":"read_file","parameters":{"type":"object"}}}],"tool_choice":"auto"`
+	addToList := `{"id":"r3","model":"m1","choices":[{"message":{"role":"assistant","content":"","tool_calls":[` +
+		`{"id":"a1","type":"function","function":{"name":"add_to_list","arguments":"{\"item\":\"penne\"}"}},` +
+		`{"id":"a2","type":"function","function":{"name":"read_file","arguments":"{\"share\":\"recipes\",\"path\":\"x.md\"}"}}]},"finish_reason":"tool_calls"}]}`
+	run := func(s *scriptedChat, tools *agentTools, stream bool) *httptest.ResponseRecorder {
+		body := `{"model":"m","messages":[{"role":"user","content":"add penne to the list"}],` + appTools + `}`
+		if stream {
+			body = strings.Replace(body, `{"model":"m",`, `{"model":"m","stream":true,`, 1)
+		}
+		rec := httptest.NewRecorder()
+		agentRounds(rec, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil), []byte(body), activity.Entry{}, s.serve, tools, chat.Plan(8192, 0))
+		return rec
+	}
+
+	t.Run("offered both, the app's call goes back to it", func(t *testing.T) {
+		box := &fakeToolbox{result: "Boil for 11 minutes."}
+		s := &scriptedChat{replies: []string{readFileCall("pasta.md"), addToList}}
+		rec := run(s, roundsFor(4, box), false)
+		if len(s.sent) != 2 || len(box.asked) != 1 {
+			t.Fatalf("%d rounds, agent's tool called %d times", len(s.sent), len(box.asked))
+		}
+		var offered []chat.Tool
+		_ = json.Unmarshal(s.sent[0]["tools"], &offered)
+		var names []string
+		for _, o := range offered {
+			names = append(names, o.Function.Name)
+		}
+		if !reflect.DeepEqual(names, []string{"read_file", "add_to_list"}) || string(s.sent[0]["tool_choice"]) != `"auto"` {
+			t.Errorf("offered %v, tool_choice %s", names, s.sent[0]["tool_choice"])
+		}
+		var out struct {
+			Choices []struct {
+				Message struct {
+					ToolCalls []chat.ToolCall `json:"tool_calls"`
+				}
+				FinishReason string `json:"finish_reason"`
+			}
+			Jaggery struct {
+				Looked  []string
+				LeftOut []string `json:"left_out"`
+			}
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("%d %v: %s", rec.Code, err, rec.Body)
+		}
+		calls := out.Choices[0].Message.ToolCalls
+		if len(calls) != 1 || calls[0].Function.Name != "add_to_list" || calls[0].ID != "a1" || out.Choices[0].FinishReason != "tool_calls" {
+			t.Errorf("the app got %s", rec.Body)
+		}
+		if !reflect.DeepEqual(out.Jaggery.LeftOut, []string{"read_file"}) || !reflect.DeepEqual(out.Jaggery.Looked, []string{"read_file recipes/pasta.md"}) {
+			t.Errorf("note %+v", out.Jaggery)
+		}
+	})
+
+	t.Run("as a stream", func(t *testing.T) {
+		s := &scriptedChat{replies: []string{addToList}}
+		out := run(s, roundsFor(4, &fakeToolbox{}), true).Body.String()
+		for _, want := range []string{`"tool_calls":[{"function":{"arguments":"{\"item\":\"penne\"}","name":"add_to_list"},"id":"a1","index":0,"type":"function"}]`, `"finish_reason":"tool_calls"`, "data: [DONE]"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s missing from:\n%s", want, out)
+			}
+		}
+		if strings.Contains(out, `"x.md`) {
+			t.Error("the agent's own call reached the app")
+		}
+	})
+
+	t.Run("out of turns, no tools at all", func(t *testing.T) {
+		s := &scriptedChat{replies: []string{readFileCall("a.md"), answered}}
+		run(s, roundsFor(1, &fakeToolbox{}), false)
+		if _, ok := s.sent[1]["tools"]; ok || s.sent[1]["tool_choice"] != nil {
+			t.Errorf("last round: tools %s, tool_choice %s", s.sent[1]["tools"], s.sent[1]["tool_choice"])
+		}
+	})
+}
