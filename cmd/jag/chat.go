@@ -1065,6 +1065,11 @@ func startHouseChat(dir string, lanPort int, id *identity.Identity, store *home.
 			return err == nil && len(houseShares(d, loadHouse())) > 0
 		},
 	}
+	agentShareTools = func(client string, only []string) chatToolbox {
+		box := hc.tools.(mcpToolbox)
+		box.client, box.only = client, only
+		return box
+	}
 	houseChatHere = hc
 	return hc
 }

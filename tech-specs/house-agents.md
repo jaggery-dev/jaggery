@@ -1,6 +1,6 @@
 # Jaggery: ready-made agents for the house (track M)
 
-**Status: proposed 2026-12-08, with the proposed answer to each decision below; M1 built, M2 being built.** Each step is one pull request that leaves `beta` working ([working in small steps](../docs/development/README.md#working-in-small-steps)).
+**Status: proposed 2026-12-08, with the proposed answer to each decision below; M1 to M3 built.** Each step is one pull request that leaves `beta` working ([working in small steps](../docs/development/README.md#working-in-small-steps)).
 
 **Goal:** a person puts together a model, instructions, skills and tools into one named agent, at a terminal. Every app in the house can then use it as if it were a model on `ai.local`. The files are the ones Claude Code already uses (subagent files and Agent Skills folders), so agents and skills written for it, or shared on the internet, work in the house with little or no change.
 
@@ -80,7 +80,7 @@ Other fields Claude Code reads (`permissionMode`, `hooks`, `color`, `memory` and
 
 An **Agent Skills** folder (`agentskills.io`): `skills/<name>/SKILL.md`, with `name` and `description` in front matter, then the instructions. Other files in the folder (references, examples) can be read by the agent with `read_file` only if the folder is in a share; scripts are never run.
 
-**Fitting:** skills get their own share of the context: a quarter of what is left after the instructions, at most 2,000 tokens. When every skill fits whole, they all go into the instructions, the most reliable way for a small model. Otherwise only names and descriptions go in, and the model fetches one with `use_skill`, a tool the agent's machine answers itself. A model that can't call tools then gets the skills that fit whole, in the order the file names them, and `jag agent list` says which were left out.
+**Fitting:** skills get their own share of the context: a quarter of what is left after the instructions, at most 2,000 tokens. Skills go into the instructions whole, in the order the file names them, while they fit: the most reliable way for a small model. A skill that doesn't fit is listed by name and description, and the model fetches it with `use_skill`, a tool the agent's machine answers itself. A model that can't call tools goes without those, and `jag agent add` says which they are. (Built in M3: an earlier draft listed every skill by name once one didn't fit, which gave a small model less than it had room for.)
 
 The house chat, being built separately and not yet merged, has its own skills and tool rounds. Whichever lands second moves the shared parts into one package rather than keeping two copies.
 
@@ -113,6 +113,7 @@ The file says what the agent is; a person decides what it can reach.
 - **The app's messages come after the agent's instructions.** An app's own system message is kept, after the agent's. The conversation is the app's: Jaggery doesn't trim or summarise it.
 - **Fitting:** sizes are estimated at four characters a token. If the agent's instructions, skills and tool definitions and the app's messages don't fit the model's context, the request is refused with the sizes and the context, and the app sees it as a normal API error. This needs the context each runtime really loads a model with, which the inventory doesn't report yet (H1, [#15](https://github.com/jaggery-dev/jaggery/issues/15)). Until it does, the request is sent and the runtime's own error is passed on.
 - **The app's own tools:** proposed, refused for now (decision 4).
+- **Which models get tools:** as for the house chat, a house model whose runtime reports it can call tools, with at least an 8k context; a hosted model gets only `use_skill`. Any other model gets the instructions and the skills that fit, with no tools.
 - **Tool rounds aren't streamed.** The app sees the final answer stream in, after the rounds. Which tools were called goes in a `jaggery` field next to the answer, which apps ignore.
 - **Hosted models:** an agent can use an allowed hosted model. It then gets no share tools and no skills from the shares, so the house's files don't leave through it. Its own folder's skills and its MCP servers are sent, because a person picked both for this agent. The whole request is in `jag outbound`, as any hosted request is.
 - **Writes** happen only through MCP tools a person allowed. The shares' `write_file` and `delete_file` are not offered to agents in this track, even on writable shares; whether to allow them is a question for M7. MCP writes are as undoable as the server makes them, and `jag mcp allow` says so.

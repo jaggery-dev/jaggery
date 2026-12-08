@@ -236,7 +236,10 @@ and skills/ (a Claude Code plugin), or a folder holding .claude/.
 
 Apps use an agent as the model agent/<name> on http://ai.local/v1, from any
 machine in the house. Its files are read for every request, so edits apply at
-once. Tools and MCP servers named in an agent's file are not used yet.
+once. An agent can read the house's shared folders, and fetch a skill too long
+to go in whole, with a model that can call tools. The tools it may use are
+fixed by jag agent add: an edit can narrow them, not add to them. MCP servers
+named in an agent's file are not used yet.
 
 Agents are added and removed only on the machine that holds their files.
 ```

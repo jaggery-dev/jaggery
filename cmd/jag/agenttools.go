@@ -1,0 +1,300 @@
+package main
+
+// An agent's tool rounds (M3 of tech-specs/house-agents.md). The agent's
+// machine offers the tools the agent may use, runs the ones the model asks
+// for, and sends the model's final answer back to the app. The rounds aren't
+// streamed: an app that asked for a stream gets the final answer as one,
+// once the rounds are done.
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jaggery-dev/jaggery/internal/activity"
+	"github.com/jaggery-dev/jaggery/internal/agents"
+	"github.com/jaggery-dev/jaggery/internal/chat"
+	"github.com/jaggery-dev/jaggery/internal/house"
+)
+
+// agentRatio is how many characters make a token, for fitting an agent's
+// requests: four, as the spec estimates (house-agents.md).
+const agentRatio = 4.0
+
+// agentShareTools opens the shares' read-only tools for an agent, through
+// this machine's own /mcp, so its reads are checked and logged like any MCP
+// client's. Set when jag up starts; nil means no shares tools.
+var agentShareTools func(client string, only []string) chatToolbox
+
+// agentModelInfo is what the house knows of a model an agent uses: its
+// context and whether it can call tools. ok is false for a model the house
+// doesn't have, or a hosted model this machine may not use.
+func agentModelInfo(snap house.Snapshot, model string) (chatModel, bool) {
+	for _, m := range chatModels(approvedOnly(snap.All(), approvalList), chatProviders(), map[string]int{}) {
+		if m.ID == model {
+			return m, true
+		}
+	}
+	return chatModel{}, false
+}
+
+// agentCanCallTools: a hosted model can, and a house model that the runtime
+// says calls tools, with room for them (as for the house chat).
+func agentCanCallTools(m chatModel) bool {
+	return m.Hosted != "" || canCallTools(m)
+}
+
+// agentTools are what one request may use: the share tools (house models
+// only, so the house's files don't leave through a hosted one) and use_skill
+// when some skills are only listed.
+type agentTools struct {
+	session chatToolSession // nil: no share tools
+	offer   []chat.Tool
+	cur     agents.Current
+	looked  []string
+}
+
+// openAgentTools opens what the agent may use with model m. It returns nil
+// when there is nothing to offer, and the request goes to the model as it is.
+func openAgentTools(r *http.Request, cur agents.Current, m chatModel, fetched []string) *agentTools {
+	allowed := cur.Tools()
+	t := &agentTools{cur: cur}
+	share := slices.DeleteFunc(slices.Clone(allowed), func(n string) bool { return n == agents.UseSkill })
+	if m.Hosted == "" && len(share) > 0 && agentShareTools != nil {
+		session, tools, err := agentShareTools(agentPrefix+cur.Record.Name, share).Open(r.Context())
+		if err != nil {
+			fmt.Printf("agent/%s: %v; answering without the shared folders\n", cur.Record.Name, err)
+		} else if session != nil {
+			t.session, t.offer = session, tools
+		}
+	}
+	if len(fetched) > 0 {
+		t.offer = append(t.offer, chat.UseSkillTool)
+	}
+	if len(t.offer) == 0 {
+		if t.session != nil {
+			t.session.Close()
+		}
+		return nil
+	}
+	return t
+}
+
+// note follows the agent's instructions when it has the shares' tools: what
+// they are and which shares exist, so a small model needn't guess.
+func (t *agentTools) note(shares []string) string {
+	if t == nil || t.session == nil {
+		return ""
+	}
+	var names []string
+	for _, o := range t.offer {
+		if o.Function.Name != agents.UseSkill {
+			names = append(names, o.Function.Name)
+		}
+	}
+	n := "You can read the folders the house shares, with " + strings.Join(names, ", ") + ". "
+	if len(shares) > 0 {
+		n += "The shares: " + strings.Join(shares, ", ") + ". "
+	}
+	if slices.Contains(names, "search") || slices.Contains(names, "list_dir") {
+		n += "Find a file before reading it. "
+	}
+	return n + "Answer from what the files say, and name the file."
+}
+
+func (t *agentTools) close() {
+	if t.session != nil {
+		t.session.Close()
+	}
+}
+
+// run answers one call: use_skill here, the rest through the shares' tools.
+func (t *agentTools) run(r *http.Request, call chat.ToolCall) string {
+	t.looked = append(t.looked, lookedAt(call.Function.Name, call.Function.Arguments))
+	if call.Function.Name == agents.UseSkill {
+		var in struct {
+			Name string `json:"name"`
+		}
+		_ = json.Unmarshal([]byte(call.Function.Arguments), &in)
+		if s, ok := t.cur.FindSkill(in.Name); ok {
+			return "Skill " + s.Name + ": " + s.Description + "\n" + s.Body
+		}
+		var names []string
+		for _, s := range t.cur.Skills {
+			names = append(names, s.Name)
+		}
+		return fmt.Sprintf("There is no skill called %q. The skills are: %v.", in.Name, names)
+	}
+	if t.session == nil {
+		return fmt.Sprintf("%s isn't offered to this agent.", call.Function.Name)
+	}
+	return t.session.Call(r.Context(), call.Function.Name, call.Function.Arguments)
+}
+
+// replyBuffer keeps a model's reply to one round, for the agent's machine to
+// read before the app sees anything.
+type replyBuffer struct {
+	header http.Header
+	status int
+	body   bytes.Buffer
+}
+
+func (b *replyBuffer) Header() http.Header {
+	if b.header == nil {
+		b.header = http.Header{}
+	}
+	return b.header
+}
+
+func (b *replyBuffer) WriteHeader(status int) {
+	if b.status == 0 {
+		b.status = status
+	}
+}
+
+func (b *replyBuffer) Write(p []byte) (int, error) {
+	b.WriteHeader(http.StatusOK)
+	return b.body.Write(p)
+}
+
+func (b *replyBuffer) Flush() {}
+
+// roundReply is the part of a model's reply the rounds read.
+type roundReply struct {
+	Choices []struct {
+		Message struct {
+			Content   string          `json:"content"`
+			ToolCalls []chat.ToolCall `json:"tool_calls"`
+		} `json:"message"`
+		FinishReason string `json:"finish_reason"`
+	} `json:"choices"`
+}
+
+// agentRounds sends body (the app's request, rewritten for the agent) to
+// the model with the agent's tools, runs the calls it asks for, and repeats,
+// up to the agent's maxTurns. Each round is a request of its own in jag
+// activity. The final answer goes to the app with a "jaggery" field naming
+// what was looked at, which apps ignore.
+func agentRounds(w http.ResponseWriter, r *http.Request, body []byte, entry activity.Entry, chatTo chatServer, tools *agentTools, b chat.Budget) {
+	defer tools.close()
+	var req map[string]json.RawMessage
+	_ = json.Unmarshal(body, &req) // agentBody built it
+	var msgs []json.RawMessage
+	_ = json.Unmarshal(req["messages"], &msgs)
+	var stream struct {
+		Stream  bool `json:"stream"`
+		Options struct {
+			IncludeUsage bool `json:"include_usage"`
+		} `json:"stream_options"`
+	}
+	_ = json.Unmarshal(body, &stream)
+	req["stream"] = json.RawMessage("false")
+	delete(req, "stream_options")
+	entry.Stream = false
+
+	offerRaw, _ := json.Marshal(tools.offer)
+	used := chat.Tokens(string(body), agentRatio) + chat.Tokens(string(offerRaw), agentRatio)
+	turns := tools.cur.Agent.MaxTurns
+	if turns <= 0 {
+		turns = agents.DefaultMaxTurns
+	}
+	offer := tools.offer
+	for round := 0; ; round++ {
+		if round == turns || used >= b.Prompt()-256 {
+			offer = nil // enough looking, or no more room: answer now
+		}
+		if len(offer) > 0 {
+			req["tools"], _ = json.Marshal(offer)
+		} else {
+			delete(req, "tools")
+		}
+		req["messages"], _ = json.Marshal(msgs)
+		out, _ := json.Marshal(req)
+		rec := &replyBuffer{}
+		e := entry
+		e.At = time.Now().UTC()
+		chatTo(rec, r, out, e)
+		if rec.status != http.StatusOK {
+			// The model's or the router's own error, as the app would see it.
+			for k, v := range rec.header {
+				w.Header()[k] = v
+			}
+			w.WriteHeader(rec.status)
+			_, _ = w.Write(rec.body.Bytes())
+			return
+		}
+		var reply roundReply
+		if err := json.Unmarshal(rec.body.Bytes(), &reply); err != nil || len(reply.Choices) == 0 {
+			writeAPIError(w, http.StatusBadGateway, fmt.Sprintf("agent/%s: the model's reply couldn't be read. Check the model with jag models", tools.cur.Record.Name))
+			return
+		}
+		calls := reply.Choices[0].Message.ToolCalls
+		if len(calls) == 0 || len(offer) == 0 {
+			agentAnswer(w, rec.body.Bytes(), stream.Stream, stream.Options.IncludeUsage, tools)
+			return
+		}
+		said := reply.Choices[0].Message.Content
+		asked, _ := json.Marshal(chat.Message{Role: "assistant", Content: said, ToolCalls: calls})
+		msgs = append(msgs, asked)
+		used += chat.Tokens(said, agentRatio) + 8
+		for i, call := range calls {
+			if call.ID == "" {
+				call.ID = fmt.Sprintf("call_%d_%d", round, i)
+			}
+			used += chat.Tokens(call.Function.Arguments, agentRatio) + 8
+			// What a tool returns must leave room for the answer.
+			result := fitToolResult(tools.run(r, call), b.Prompt()-used-64, agentRatio)
+			used += chat.Tokens(result, agentRatio) + 8
+			answer, _ := json.Marshal(chat.Message{Role: "tool", Content: result, ToolCallID: call.ID})
+			msgs = append(msgs, answer)
+		}
+	}
+}
+
+// agentAnswer sends the final reply to the app: as JSON, or as a stream if
+// the app asked for one.
+func agentAnswer(w http.ResponseWriter, raw []byte, stream, usage bool, tools *agentTools) {
+	var reply map[string]any
+	_ = json.Unmarshal(raw, &reply)
+	note := map[string]any{"agent": tools.cur.Record.Name, "looked": nonNil(tools.looked)}
+	if !stream {
+		reply["jaggery"] = note
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(reply)
+		return
+	}
+	var text, finish string
+	if choices, _ := reply["choices"].([]any); len(choices) > 0 {
+		c, _ := choices[0].(map[string]any)
+		msg, _ := c["message"].(map[string]any)
+		text, _ = msg["content"].(string)
+		finish, _ = c["finish_reason"].(string)
+	}
+	if finish == "" {
+		finish = "stop"
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	chunk := func(choices []any, extra map[string]any) {
+		c := map[string]any{"id": reply["id"], "object": "chat.completion.chunk", "created": reply["created"], "model": reply["model"], "choices": choices}
+		for k, v := range extra {
+			c[k] = v
+		}
+		b, _ := json.Marshal(c)
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+	}
+	chunk([]any{map[string]any{"index": 0, "delta": map[string]any{"role": "assistant", "content": text}, "finish_reason": nil}}, nil)
+	chunk([]any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": finish}}, map[string]any{"jaggery": note})
+	if u, ok := reply["usage"]; ok && usage {
+		chunk([]any{}, map[string]any{"usage": u})
+	}
+	_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
+}
