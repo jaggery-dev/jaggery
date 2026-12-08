@@ -199,9 +199,13 @@ func (t *agentTools) note(shares []string) string {
 		return ""
 	}
 	var names []string
+	writes := false
 	for _, o := range t.offer {
-		if o.Function.Name != agents.UseSkill {
-			names = append(names, o.Function.Name)
+		switch name := o.Function.Name; {
+		case name == agents.WriteFile:
+			writes = true
+		case name != agents.UseSkill && !strings.HasPrefix(name, "mcp__"):
+			names = append(names, name)
 		}
 	}
 	n := "You can read the folders the house shares, with " + strings.Join(names, ", ") + ". "
@@ -212,6 +216,9 @@ func (t *agentTools) note(shares []string) string {
 	}
 	if slices.Contains(names, "search") || slices.Contains(names, "list_dir") {
 		n += "Find a file before reading it. "
+	}
+	if writes {
+		n += "You can change a file with write_file, where a person allowed it. It replaces the whole file: read the file first, then write all of it back with only the change you were asked for. Say what you changed. "
 	}
 	return n + "Answer from what the files say, and name the file."
 }

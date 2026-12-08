@@ -107,7 +107,24 @@ func (c Current) Tools() []string {
 		}
 		out = append(out, t)
 	}
+	if c.Writes() {
+		out = append(out, WriteFile)
+	}
 	return out
+}
+
+// Writes says whether the agent may write: its tools name write_file now
+// and named it when it was added, and its file names the shares it may
+// write to.
+func (c Current) Writes() bool {
+	if c.Record.Tools == nil || c.Agent.Tools == nil {
+		return false
+	}
+	if !contains(c.Record.Tools, WriteFile) || !contains(c.Agent.Tools, WriteFile) || contains(c.Agent.Disallowed, WriteFile) {
+		return false
+	}
+	names, all := c.Shares()
+	return !all && len(names) > 0
 }
 
 // ServerTools are the MCP servers' tools the agent may be offered now, as
