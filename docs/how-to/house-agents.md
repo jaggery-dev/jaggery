@@ -52,7 +52,7 @@ Other fields Claude Code reads, such as `color` or `hooks`, are ignored.
 
 ## Tools
 
-An agent can read the house's shared folders ([shared folders](share-folders.md)), with the same read-only tools an MCP client gets: `list_shares`, `list_dir`, `read_file` and `search`. Claude Code's `Read`, `Grep`, `Glob` and `LS` mean the same ones. Other Claude Code tools, such as `Bash` or `Write`, have no equivalent and are left out.
+An agent can read the house's shared folders ([shared folders](share-folders.md)), with the same read-only tools an MCP client gets: `list_shares`, `list_dir`, `read_file` and `search`. Claude Code's `Read`, `Grep`, `Glob` and `LS` mean the same ones; `Write` and `Edit` mean `write_file`, below. Other Claude Code tools, such as `Bash` or `WebSearch`, have no equivalent and are left out.
 
 - Tools are offered only to models in the house whose runtime says they can call tools, with at least an 8k context. `jag models` shows both. A model that isn't loaded yet, so its context isn't known, gets them too. Any other model gets the instructions and skills, without tools.
 - **`shares` narrows the shared folders to the ones it names**, for any model. The agent is told only of those, and a call to any other share is refused. `shares:` with no names means none.
@@ -69,7 +69,13 @@ An agent can read the house's shared folders ([shared folders](share-folders.md)
   ---
   ```
 
-- Agents only read: they don't get `write_file` or `delete_file`, even on a writable share.
+- **An agent changes files only when its file asks to and a person allowed it.** It gets `write_file` when all three are true:
+  - its `tools` name `Write`, `Edit` or `write_file` (never by default);
+  - its `shares` name the files or folders it may change;
+  - the share was added with `--writable`.
+  
+  It writes only there, and never gets `delete_file`. `jag agent add` lists what it may change. For example, `shares: family-share/Todo.md, family-share/Grocery.md` with `tools: Read, Edit` lets it keep those two lists and nothing else.
+- **Every change can be undone.** `write_file` replaces the whole file, and the old one is kept for 30 days. `jag files versions <share> <path>` lists the old copies, and `jag files restore <share> <path>` puts one back. Each change is in `jag files log` under `agent/<name>`.
 - With `read_file` alone, a model has to guess file names. Give it `search` or `list_dir` too (`Grep` or `Glob` in Claude Code's names). The agent is told which shares exist.
 - What `jag agent add` recorded is the most the agent can use. An edit to the file can narrow its tools and applies at once; to give it more, run `jag agent add` again. That includes a share or server it names that it didn't when it was added, or a share's whole folder where it named one file. `jag agent` marks an agent whose file asks for more.
 - Every read is in `jag files log`, under `agent/<name>`.

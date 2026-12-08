@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -359,6 +360,42 @@ func TestCleanShareEntry(t *testing.T) {
 		got, err := CleanShareEntry(c.in)
 		if got != c.want || (c.err == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.err)) {
 			t.Errorf("%q: %q, %v", c.in, got, err)
+		}
+	}
+}
+
+func TestWrites(t *testing.T) {
+	w := []string{"read_file", WriteFile}
+	cases := []struct {
+		name     string
+		recTools []string
+		tools    []string
+		dis      []string
+		shares   []string
+		want     bool
+	}{
+		{"named and recorded, with shares", w, w, nil, []string{"family/Todo.md"}, true},
+		{"no tools list", nil, nil, nil, []string{"family/Todo.md"}, false},
+		{"all shares", w, w, nil, nil, false},
+		{"no shares", w, w, nil, []string{}, false},
+		{"named after it was added", []string{"read_file"}, w, nil, []string{"family"}, false},
+		{"disallowed", w, w, []string{WriteFile}, []string{"family"}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cur := Current{Record: Record{Tools: c.recTools, Shares: c.shares}, Agent: Agent{Tools: c.tools, Disallowed: c.dis, Shares: c.shares}}
+			if got := cur.Writes(); got != c.want {
+				t.Errorf("writes %v, want %v", got, c.want)
+			}
+			if got := slices.Contains(cur.Tools(), WriteFile); got != c.want {
+				t.Errorf("write_file in tools %v, want %v", got, c.want)
+			}
+		})
+	}
+	for _, name := range []string{"Write", "Edit", "MultiEdit"} {
+		a, err := ParseAgent("a.md", []byte("---\nname: a\ndescription: A.\ntools: Read, "+name+"\n---\nHi.\n"))
+		if err != nil || !reflect.DeepEqual(a.Tools, []string{"read_file", WriteFile}) {
+			t.Errorf("%s: %v, %v", name, a.Tools, err)
 		}
 	}
 }

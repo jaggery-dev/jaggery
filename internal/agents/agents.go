@@ -28,6 +28,12 @@ const (
 // read-only tools and use_skill, which the agent's machine answers.
 var HouseTools = []string{"list_shares", "list_dir", "read_file", "search", "use_skill"}
 
+// WriteFile is the shares' tool that writes a file. An agent gets it only
+// when its tools name it (Write or Edit in Claude Code's names), for the
+// files and folders its shares name, in a share a person made writable.
+// Never by default, and delete_file never.
+const WriteFile = "write_file"
+
 // Agent is one agent file, read.
 type Agent struct {
 	Name        string
@@ -96,10 +102,13 @@ var claudeAliases = map[string]bool{"sonnet": true, "opus": true, "haiku": true}
 
 // Claude Code's tools that have a Jaggery equivalent.
 var claudeTools = map[string][]string{
-	"Read": {"read_file"},
-	"Grep": {"search"},
-	"Glob": {"list_dir"},
-	"LS":   {"list_dir"},
+	"Read":      {"read_file"},
+	"Grep":      {"search"},
+	"Glob":      {"list_dir"},
+	"LS":        {"list_dir"},
+	"Write":     {WriteFile},
+	"Edit":      {WriteFile},
+	"MultiEdit": {WriteFile},
 }
 
 // FileError is a problem in one file, with the line when there is one.
@@ -367,7 +376,7 @@ func isHouseTool(name string) bool {
 			return true
 		}
 	}
-	return false
+	return name == WriteFile
 }
 
 // ParseSkill reads a SKILL.md. A skill with no name in its front matter is

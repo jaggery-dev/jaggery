@@ -126,7 +126,7 @@ func printAdded(dir string, snap house.Snapshot, p agents.Pack, a agents.Agent, 
 	cur := agents.Current{Record: r, Agent: a}
 	provider, hosted := hostedProvider(a.Model)
 	shareNames, allShares := cur.Shares()
-	t := slices.DeleteFunc(cur.Tools(), func(n string) bool { return n == agents.UseSkill })
+	t := slices.DeleteFunc(cur.Tools(), func(n string) bool { return n == agents.UseSkill || n == agents.WriteFile })
 	switch {
 	case len(t) == 0 && len(shareNames) > 0:
 		fmt.Printf("  shares     %s, but its tools don't include Read or Grep, so it can't read them\n", strings.Join(shareNames, ", "))
@@ -152,6 +152,22 @@ func printAdded(dir string, snap house.Snapshot, p agents.Pack, a agents.Agent, 
 				if s, _ := agents.SplitShare(e); !have[s] {
 					fmt.Printf("             no share named %s in the house yet: share it with jag share add <folder> --name %s\n", s, s)
 				}
+			}
+		}
+	}
+	if cur.Writes() {
+		fmt.Printf("  writes     %s, with write_file (Write and Edit); never deletes\n", strings.Join(shareNames, ", "))
+		fmt.Println("             old versions are kept 30 days: jag files versions <share> <path>, and jag files restore to undo")
+		writable := map[string]bool{}
+		for _, h := range houseShares(dir, snap) {
+			writable[h.Name] = h.Writable
+		}
+		seen := map[string]bool{}
+		for _, e := range shareNames {
+			s, _ := agents.SplitShare(e)
+			if w, known := writable[s]; known && !w && !seen[s] {
+				seen[s] = true
+				fmt.Printf("             %s is read-only, so its writes are refused; a person can lend it again with --writable\n", s)
 			}
 		}
 	}

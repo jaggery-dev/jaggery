@@ -5,13 +5,20 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jaggery-dev/jaggery/internal/activity"
 	"github.com/jaggery-dev/jaggery/internal/agents"
 	"github.com/jaggery-dev/jaggery/internal/chat"
+	"github.com/jaggery-dev/jaggery/internal/home"
+	"github.com/jaggery-dev/jaggery/internal/house"
+	"github.com/jaggery-dev/jaggery/internal/shares"
 )
 
 const (
@@ -484,5 +491,84 @@ func TestAgentUsesOnlyThePathsItNames(t *testing.T) {
 		if strings.Contains(a, "Baby Diary") || strings.Contains(a, "Important") || strings.Contains(a, "jag-share") {
 			t.Errorf("a refused call reached the share: %s", a)
 		}
+	}
+}
+
+// An agent whose tools name Write changes only the files its shares name,
+// through the house's real MCP server; the old version is kept and the
+// write is logged under the agent.
+func TestAgentWritesOnlyTheFilesItNames(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("JAGGERY_STATE_DIR", dir)
+	folder := t.TempDir()
+	writeFiles(t, folder, map[string]string{"Todo.md": "- buy milk\n", "Diary.md": "private\n"})
+	if _, err := shares.Add(dir, folder, "family", true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	id := newIdentity(t, "desktop")
+	_ = house.Save(dir, house.Snapshot{Self: house.Machine{MachineID: id.ID, Name: "desktop", Self: true, Reachable: true}})
+	store, _ := home.Open(dir)
+	mux := http.NewServeMux()
+	registerMCP(mux, id, store)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	saved := agentShareTools
+	agentShareTools = func(client string, only []string) chatToolbox {
+		return mcpToolbox{endpoint: srv.URL + mcpPath, client: client, only: only}
+	}
+	t.Cleanup(func() { agentShareTools = saved })
+
+	tools := []string{"read_file", agents.WriteFile}
+	cur := agents.Current{Record: agents.Record{Name: "household", Tools: tools, Shares: []string{"family/Todo.md"}},
+		Agent: agents.Agent{Tools: tools, Shares: []string{"family/Todo.md"}}}
+	if !cur.Writes() {
+		t.Fatal("the agent may not write")
+	}
+	r := httptest.NewRequest(http.MethodPost, "/", nil)
+	at := openAgentTools(r, cur, chatModel{ID: "qwen3:8b", Tools: true, Context: 8192}, nil)
+	if at == nil {
+		t.Fatal("no tools")
+	}
+	defer at.close()
+	var offered []string
+	for _, o := range at.offer {
+		offered = append(offered, o.Function.Name)
+	}
+	if !slices.Contains(offered, agents.WriteFile) || slices.Contains(offered, "delete_file") {
+		t.Fatalf("offered %v", offered)
+	}
+	if n := at.note(nil); !strings.Contains(n, "write_file") || !strings.Contains(n, "read the file first") {
+		t.Errorf("note: %s", n)
+	}
+	call := func(name, args string) string {
+		c := chat.ToolCall{}
+		c.Function.Name, c.Function.Arguments = name, args
+		return at.run(r, c)
+	}
+	if got := call(agents.WriteFile, `{"share":"family","path":"Todo.md","content":"- buy milk\n- buy eggs\n"}`); !strings.Contains(got, "Wrote") {
+		t.Fatalf("write: %q", got)
+	}
+	if b, _ := os.ReadFile(filepath.Join(folder, "Todo.md")); string(b) != "- buy milk\n- buy eggs\n" {
+		t.Errorf("Todo.md is %q", b)
+	}
+	if got := call(agents.WriteFile, `{"share":"family","path":"Diary.md","content":"gone"}`); !strings.Contains(got, "can't use Diary.md") {
+		t.Errorf("a write outside the named file: %q", got)
+	}
+	if b, _ := os.ReadFile(filepath.Join(folder, "Diary.md")); string(b) != "private\n" {
+		t.Errorf("Diary.md changed: %q", b)
+	}
+	versions, err := shares.Versions(dir, "family", "Todo.md")
+	if err != nil || len(versions) != 1 {
+		t.Errorf("versions of Todo.md: %v, %v", versions, err)
+	}
+	entries, _ := shares.ReadLog(dir, time.Now())
+	if len(entries) == 0 || entries[len(entries)-1].App != "agent/household" {
+		t.Errorf("the write isn't logged under the agent: %+v", entries)
+	}
+
+	// Without Write in its tools when it was added, it doesn't write.
+	cur.Record.Tools = []string{"read_file"}
+	if cur.Writes() {
+		t.Error("Write named after the agent was added was used")
 	}
 }

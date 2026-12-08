@@ -16,6 +16,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/jaggery-dev/jaggery/internal/agents"
 	"github.com/jaggery-dev/jaggery/internal/chat"
 	"github.com/jaggery-dev/jaggery/internal/version"
 )
@@ -69,6 +70,14 @@ func (m mcpToolbox) Open(ctx context.Context) (chatToolSession, []chat.Tool, err
 		return nil, nil, fmt.Errorf("listing the shared folders' tools: %w", err)
 	}
 	tools := readOnlyTools(res.Tools)
+	// An agent allowed to write gets write_file too; the house chat never.
+	if slices.Contains(m.only, agents.WriteFile) {
+		for _, t := range res.Tools {
+			if t.Name == agents.WriteFile {
+				tools = append(tools, chat.Tool{Type: "function", Function: chat.ToolFunction{Name: t.Name, Description: t.Description, Parameters: toolParameters(t.InputSchema)}})
+			}
+		}
+	}
 	if m.only != nil {
 		tools = slices.DeleteFunc(tools, func(t chat.Tool) bool { return !slices.Contains(m.only, t.Function.Name) })
 	}
