@@ -165,7 +165,8 @@ func TestInstructions(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			cur := Current{Agent: Agent{Instructions: c.instructions}, Skills: c.skills}
-			text, left := cur.Instructions()
+			p := cur.Instructions(false)
+			text, left := p.Text, p.Left
 			at := 0
 			for _, w := range c.want {
 				i := strings.Index(text[at:], w)
@@ -179,6 +180,57 @@ func TestInstructions(t *testing.T) {
 			}
 			if strings.Contains(text, "## big") {
 				t.Error("the skill that didn't fit went in")
+			}
+		})
+	}
+}
+
+func TestInstructionsListsSkillsToFetch(t *testing.T) {
+	big := Skill{Name: "big", Description: "Use for long plans.", Body: strings.Repeat("x", SkillChars)}
+	small := Skill{Name: "small", Description: "Use for short ones.", Body: "Be short."}
+	cur := Current{Agent: Agent{Instructions: "Help."}, Skills: []Skill{big, small}}
+	p := cur.Instructions(true)
+	if !reflect.DeepEqual(p.Fetched, []string{"big"}) || p.Left != nil {
+		t.Fatalf("fetched %v, left %v", p.Fetched, p.Left)
+	}
+	for _, want := range []string{"## small", "Be short.", "use_skill", "- big: Use for long plans."} {
+		if !strings.Contains(p.Text, want) {
+			t.Errorf("%q missing from:\n%s", want, p.Text)
+		}
+	}
+	if strings.Contains(p.Text, "xxxx") {
+		t.Error("the long skill's body went in")
+	}
+	if s, ok := cur.FindSkill(" BIG "); !ok || s.Name != "big" {
+		t.Errorf("FindSkill: %v %v", s.Name, ok)
+	}
+	if _, ok := cur.FindSkill("none"); ok {
+		t.Error("found a skill that isn't there")
+	}
+}
+
+func TestToolsNeverWidenWhatWasRecorded(t *testing.T) {
+	cases := []struct {
+		name       string
+		recorded   []string // nil: every house tool
+		file       []string // nil: no tools field
+		disallowed []string
+		want       []string
+	}{
+		{"all", nil, nil, nil, HouseTools},
+		{"file narrows", nil, []string{"read_file", "search"}, nil, []string{"read_file", "search"}},
+		{"disallowed removes", nil, nil, []string{"search", "use_skill"}, []string{"list_shares", "list_dir", "read_file"}},
+		{"recorded caps the file", []string{"read_file"}, []string{"read_file", "search"}, nil, []string{"read_file"}},
+		{"recorded caps a file with no tools field", []string{"read_file"}, nil, nil, []string{"read_file"}},
+		{"recorded none", []string{}, nil, nil, nil},
+		{"file none", nil, []string{}, nil, nil},
+		{"servers' tools aren't offered yet", nil, []string{"mcp__weather__forecast", "read_file"}, nil, []string{"read_file"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cur := Current{Record: Record{Tools: c.recorded}, Agent: Agent{Tools: c.file, Disallowed: c.disallowed}}
+			if got := cur.Tools(); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("got %v, want %v", got, c.want)
 			}
 		})
 	}

@@ -39,10 +39,24 @@ Pick five dinners for the week, one with fish, none repeated from last week.
 - `name`: lower case letters, digits and hyphens. Apps use it as `agent/kitchen`.
 - `description`: what the agent is for.
 - `model`: a model from `jag models`, or an allowed hosted model. Leave it out, or write `inherit`, for the house's default: an approved model already loaded somewhere (the smallest, if several are), else the smallest approved one.
-- `skills`: skills from the folder's `skills/`. They go into the agent's instructions whole, in the order given, up to about 2,000 tokens; `jag agent add` says if one is left out.
+- `skills`: skills from the folder's `skills/`. They go into the agent's instructions whole, in the order given, up to about 2,000 tokens. A skill that doesn't fit is listed by its name and description, and the model fetches it with the `use_skill` tool when it needs it. A model that can't call tools goes without it; `jag agent add` says which skills that affects.
+- `tools`: the tools the agent may use, below. Leave it out for all of them.
+- `disallowedTools`: tools it may not use.
+- `maxTurns`: how many times one answer may go back to the tools, from 1 to 8. The default is 4.
 - The text after the second `---` is the agent's instructions.
 
-Other fields Claude Code reads, such as `color` or `hooks`, are ignored. `tools` and `mcpServers` are read but not used yet: agents can't call tools in this version.
+Other fields Claude Code reads, such as `color` or `hooks`, are ignored. `mcpServers` is read but not used yet.
+
+## Tools
+
+An agent can read the house's shared folders ([shared folders](share-folders.md)), with the same read-only tools an MCP client gets: `list_shares`, `list_dir`, `read_file` and `search`. Claude Code's `Read`, `Grep`, `Glob` and `LS` mean the same ones. Other Claude Code tools, such as `Bash` or `Write`, have no equivalent and are left out.
+
+- Tools are offered only to models in the house whose runtime says they can call tools, with at least an 8k context. `jag models` shows both. Any other model gets the instructions and skills, without tools.
+- An agent on a hosted model never gets the shared folders' tools, so the house's files don't leave through it. It can still fetch its own skills with `use_skill`.
+- Agents only read: they don't get `write_file` or `delete_file`, even on a writable share.
+- With `read_file` alone, a model has to guess file names. Give it `search` or `list_dir` too (`Grep` or `Glob` in Claude Code's names). The agent is told which shares exist.
+- What `jag agent add` recorded is the most the agent can use. An edit to the file can narrow its tools and applies at once; to give it more, run `jag agent add` again. `jag agent` marks an agent whose file asks for more.
+- Every read is in `jag files log`, under `agent/<name>`.
 
 ## Add it
 
@@ -60,6 +74,12 @@ jag agent remove kitchen            # stop offering it; the files stay
 
 Pick `agent/kitchen` as the model, on any machine's `http://ai.local/v1`. It is listed in `/v1/models`. The agent's instructions and skills go before the app's own messages; the app's other settings are kept.
 
+When the agent has tools, the machine holding it runs them before the app sees anything: it sends the request to the model, runs the tools the model asks for, and sends the results back, until the model answers. The app then gets the answer whole, or as a stream if it asked for one. Next to it is a `jaggery` field naming what the agent looked at, which apps ignore:
+
+```json
+"jaggery": {"agent": "kitchen", "looked": ["search recipes for \"penne\""]}
+```
+
 The files are read for every request, so an edit to the instructions or a skill applies to the next one. If the machine holding the agent is away, requests for it fail and say which machine to check.
 
 An agent doesn't take an app's own tools: a request that offers tools is refused. Pick the model directly for that.
@@ -68,4 +88,4 @@ An agent doesn't take an app's own tools: a request that offers tools is refused
 
 - Anyone on the home network can use an agent, as with every model on `ai.local`.
 - If the agent's folder is in a writable share, models and agents can change its instructions through the share. `jag agent add` warns about this. Share it read-only if only people should change it.
-- `jag activity` shows each request as `agent/kitchen (qwen3:8b)`.
+- `jag activity` shows each request as `agent/kitchen (qwen3:8b)`. An answer that used tools is one line per round, with the tools called.

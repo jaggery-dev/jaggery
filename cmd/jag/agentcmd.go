@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,7 +25,10 @@ and skills/ (a Claude Code plugin), or a folder holding .claude/.
 
 Apps use an agent as the model agent/<name> on http://ai.local/v1, from any
 machine in the house. Its files are read for every request, so edits apply at
-once. Tools and MCP servers named in an agent's file are not used yet.
+once. An agent can read the house's shared folders, and fetch a skill too long
+to go in whole, with a model that can call tools. The tools it may use are
+fixed by jag agent add: an edit can narrow them, not add to them. MCP servers
+named in an agent's file are not used yet.
 
 Agents are added and removed only on the machine that holds their files.
 `
@@ -95,17 +99,29 @@ func printAdded(dir string, snap house.Snapshot, p agents.Pack, a agents.Agent, 
 	}
 	if len(a.Skills) > 0 {
 		fmt.Printf("  skills     %s\n", strings.Join(a.Skills, ", "))
-		cur := agents.Current{Agent: a}
+		cur := agents.Current{Record: r, Agent: a}
 		for _, s := range a.Skills {
 			cur.Skills = append(cur.Skills, p.Skills[s])
 		}
-		if _, left := cur.Instructions(); len(left) > 0 {
-			fmt.Printf("             too long to fit with the rest, so left out: %s\n", strings.Join(left, ", "))
+		pr := cur.Instructions(slices.Contains(cur.Tools(), agents.UseSkill))
+		if len(pr.Fetched) > 0 {
+			fmt.Printf("             too long to go in whole, so the model fetches them with use_skill: %s\n", strings.Join(pr.Fetched, ", "))
+			fmt.Printf("             (a model that can't call tools goes without them)\n")
+		}
+		if len(pr.Left) > 0 {
+			fmt.Printf("             too long to fit with the rest, so left out: %s\n", strings.Join(pr.Left, ", "))
 		}
 	}
+	cur := agents.Current{Record: r, Agent: a}
+	if t := slices.DeleteFunc(cur.Tools(), func(n string) bool { return n == agents.UseSkill }); len(t) > 0 {
+		fmt.Printf("  tools      %s, on the house's shared folders, read-only\n", strings.Join(t, ", "))
+		fmt.Printf("             (for models in the house that can call tools, with at least an 8k context)\n")
+	}
 	var later []string
-	if r.Tools != nil {
-		later = append(later, "tools "+orNone(r.Tools))
+	for _, t := range r.Tools {
+		if strings.HasPrefix(t, "mcp__") {
+			later = append(later, t)
+		}
 	}
 	if len(r.Servers) > 0 {
 		later = append(later, "MCP servers "+strings.Join(r.Servers, ", "))
@@ -123,13 +139,6 @@ func printAdded(dir string, snap house.Snapshot, p agents.Pack, a agents.Agent, 
 		fmt.Printf("  warning: %s is in the writable share %q, so models and agents can change these instructions. Share it read-only if only people should.\n", filepath.Base(a.Path), s)
 	}
 	fmt.Printf("apps reach it as the model agent/%s on http://ai.local/v1\n", a.Name)
-}
-
-func orNone(list []string) string {
-	if len(list) == 0 {
-		return "none"
-	}
-	return strings.Join(list, ", ")
 }
 
 // houseHasModel says whether a model on ai.local, or an allowed hosted

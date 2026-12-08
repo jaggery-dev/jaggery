@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/jaggery-dev/jaggery/internal/activity"
 	"github.com/jaggery-dev/jaggery/internal/agents"
+	"github.com/jaggery-dev/jaggery/internal/chat"
 	"github.com/jaggery-dev/jaggery/internal/discovery"
 	"github.com/jaggery-dev/jaggery/internal/home"
 	"github.com/jaggery-dev/jaggery/internal/house"
@@ -120,7 +122,7 @@ type chatServer func(w http.ResponseWriter, r *http.Request, body []byte, entry 
 // serveAgentHere runs an agent added on this machine: its instructions and
 // skills go before the app's messages, and the request goes on to the
 // agent's model.
-func serveAgentHere(w http.ResponseWriter, r *http.Request, rec agents.Record, body []byte, entry activity.Entry, chat chatServer) {
+func serveAgentHere(w http.ResponseWriter, r *http.Request, rec agents.Record, body []byte, entry activity.Entry, chatTo chatServer) {
 	fail := func(status int, msg string) {
 		writeAPIError(w, status, msg)
 		entry.Status = status
@@ -131,22 +133,56 @@ func serveAgentHere(w http.ResponseWriter, r *http.Request, rec agents.Record, b
 		fail(http.StatusInternalServerError, fmt.Sprintf("agent/%s can't be read: %v", rec.Name, err))
 		return
 	}
+	snap := loadHouse()
 	model := cur.Agent.Model
 	if model == "" {
 		var ok bool
-		if model, ok = defaultAgentModel(loadHouse()); !ok {
+		if model, ok = defaultAgentModel(snap); !ok {
 			fail(http.StatusServiceUnavailable, fmt.Sprintf("agent/%s uses the house's default model, and the house has no approved chat model: approve one with jag models approve <name>, or name a model in %s", rec.Name, rec.File))
 			return
 		}
 	}
-	text, _ := cur.Instructions()
+	// Tools only for a model the house knows can call them; any other gets
+	// the instructions and the skills that fit, as an app would send them.
+	m, known := agentModelInfo(snap, model)
+	callsTools := known && agentCanCallTools(m)
+	prompt := cur.Instructions(callsTools && slices.Contains(cur.Tools(), agents.UseSkill))
+	var tools *agentTools
+	if callsTools {
+		tools = openAgentTools(r, cur, m, prompt.Fetched)
+	}
+	text := prompt.Text
+	if n := tools.note(agentShareNames(snap)); n != "" {
+		text = strings.TrimSpace(text + "\n\n" + n)
+	}
 	out, status, err := agentBody(body, model, text)
 	if err != nil {
+		if tools != nil {
+			tools.close()
+		}
 		fail(status, fmt.Sprintf("agent/%s: %v", rec.Name, err))
 		return
 	}
 	entry.Model = model
-	chat(w, r, out, entry)
+	if tools != nil {
+		agentRounds(w, r, out, entry, chatTo, tools, chat.Plan(m.Context, m.MaxReply))
+		return
+	}
+	chatTo(w, r, out, entry)
+}
+
+// agentShareNames are the house's shared folders, for an agent's note on
+// its tools.
+func agentShareNames(snap house.Snapshot) []string {
+	dir, err := identity.StateDir()
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, s := range houseShares(dir, snap) {
+		names = append(names, s.Name)
+	}
+	return names
 }
 
 // agentBody rewrites an app's chat request for an agent: the agent's model,

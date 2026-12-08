@@ -6,32 +6,50 @@ import (
 
 // SkillChars caps the skills put into an agent's instructions: about 2,000
 // tokens at four characters a token (tech-specs/house-agents.md). Skills go
-// in whole, in the order the agent file names them, until the next one
-// wouldn't fit.
+// in whole, in the order the agent file names them, while they fit.
 const SkillChars = 8000
 
-// Instructions is the system message an agent adds before the app's
-// messages: its instructions, then the skills that fit. Left names the
-// skills that didn't.
-func (c Current) Instructions() (text string, left []string) {
+// UseSkill is the tool an agent fetches a skill with, when the skill is too
+// long to go into its instructions whole. The agent's machine answers it.
+const UseSkill = "use_skill"
+
+// Prompt is the system message an agent adds before the app's messages.
+type Prompt struct {
+	Text string
+	// Fetched are skills listed by name and description only, for the model
+	// to fetch with use_skill.
+	Fetched []string
+	// Left are skills that are in neither: too long, and the model can't
+	// fetch them.
+	Left []string
+}
+
+// Instructions is the agent's instructions, then the skills that fit whole.
+// With fetch, the skills that don't fit are listed by name and description
+// for use_skill; without it, they are left out.
+func (c Current) Instructions(fetch bool) Prompt {
+	var p Prompt
 	var b strings.Builder
 	b.WriteString(c.Agent.Instructions)
 	used := 0
-	var fit []Skill
+	var fit, rest []Skill
 	for _, s := range c.Skills {
 		n := len(s.Name) + len(s.Description) + len(s.Body) + 16
 		if used+n > SkillChars {
-			left = append(left, s.Name)
+			rest = append(rest, s)
 			continue
 		}
 		used += n
 		fit = append(fit, s)
 	}
-	if len(fit) > 0 {
+	section := func(title string) {
 		if b.Len() > 0 {
 			b.WriteString("\n\n")
 		}
-		b.WriteString("# Skills\n\nFollow a skill when the request fits its description.")
+		b.WriteString(title)
+	}
+	if len(fit) > 0 {
+		section("# Skills\n\nFollow a skill when the request fits its description.")
 		for _, s := range fit {
 			b.WriteString("\n\n## ")
 			b.WriteString(s.Name)
@@ -43,5 +61,52 @@ func (c Current) Instructions() (text string, left []string) {
 			}
 		}
 	}
-	return b.String(), left
+	if len(rest) > 0 && fetch {
+		section("# More skills\n\nWhen the request fits one of these, fetch its instructions with use_skill, then follow them.\n")
+		for _, s := range rest {
+			b.WriteString("\n- ")
+			b.WriteString(s.Name)
+			b.WriteString(": ")
+			b.WriteString(s.Description)
+			p.Fetched = append(p.Fetched, s.Name)
+		}
+	} else {
+		for _, s := range rest {
+			p.Left = append(p.Left, s.Name)
+		}
+	}
+	p.Text = b.String()
+	return p
+}
+
+// FindSkill is one of the agent's skills, by name, ignoring case.
+func (c Current) FindSkill(name string) (Skill, bool) {
+	for _, s := range c.Skills {
+		if strings.EqualFold(s.Name, strings.TrimSpace(name)) {
+			return s, true
+		}
+	}
+	return Skill{}, false
+}
+
+// Tools are the house tools (HouseTools) the agent may be offered now: what
+// was recorded when it was added (nil: all of them), narrowed by the tools
+// its file lists today, less its disallowedTools. A file can narrow what was
+// recorded, never widen it. Servers' tools (mcp__...) come with jag mcp, in
+// a later version.
+func (c Current) Tools() []string {
+	var out []string
+	for _, t := range HouseTools {
+		if c.Record.Tools != nil && !contains(c.Record.Tools, t) {
+			continue
+		}
+		if c.Agent.Tools != nil && !contains(c.Agent.Tools, t) {
+			continue
+		}
+		if contains(c.Agent.Disallowed, t) {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
 }

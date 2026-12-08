@@ -23,6 +23,9 @@ type fakeProvider struct {
 	auth   []string
 	// status, when set, is answered instead of a completion (a 429, say).
 	status int
+	// replies, when set, are answered in turn to requests that don't
+	// stream, instead of "hi".
+	replies []string
 }
 
 func (f *fakeProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -31,6 +34,10 @@ func (f *fakeProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.bodies = append(f.bodies, string(body))
 	f.auth = append(f.auth, r.Header.Get("Authorization"))
 	status := f.status
+	var reply string
+	if len(f.replies) > 0 && !strings.Contains(string(body), `"stream":true`) {
+		reply, f.replies = f.replies[0], f.replies[1:]
+	}
 	f.mu.Unlock()
 	if status != 0 {
 		w.WriteHeader(status)
@@ -45,6 +52,10 @@ func (f *fakeProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if reply != "" {
+		_, _ = io.WriteString(w, reply)
+		return
+	}
 	_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"hi"}}],"usage":{"prompt_tokens":30,"completion_tokens":5}}`)
 }
 
