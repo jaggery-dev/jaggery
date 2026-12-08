@@ -6,7 +6,6 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
-	"github.com/jaggery-dev/jaggery/internal/agents"
 	"io"
 	"net"
 	"net/http"
@@ -22,7 +21,6 @@ import (
 	"github.com/jaggery-dev/jaggery/internal/home"
 	"github.com/jaggery-dev/jaggery/internal/identity"
 	"github.com/jaggery-dev/jaggery/internal/inventory"
-	"github.com/jaggery-dev/jaggery/internal/mcpservers"
 	"github.com/jaggery-dev/jaggery/internal/netif"
 	"github.com/jaggery-dev/jaggery/internal/reach"
 	"github.com/jaggery-dev/jaggery/internal/shares"
@@ -154,7 +152,7 @@ func collectInventory() inventory.Report {
 		r.BadCommits = update.Bad(dir)
 		r.WithdrawnCommits = update.Withdrawn(dir)
 		r.Shares = shares.Infos(dir, time.Now())
-		r.Agents = agents.Infos(dir, mcpservers.Offered(dir))
+		r.Agents = agentInfos(dir)
 		r.ChatSince = loadChatClaim(dir)
 	}
 	if addr, ok := lanAddr(); ok {

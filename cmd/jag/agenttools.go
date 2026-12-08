@@ -80,7 +80,9 @@ type agentTools struct {
 	looked  []string
 	// leftOut are app tools named like the agent's own, so not offered.
 	leftOut []string
-	app     string // for jag agent log
+	// shares, when not nil, are the only shares it may read.
+	shares []string
+	app    string // for jag agent log
 
 	// MCP servers added with jag mcp add: the tools offered, by the name the
 	// model sees, and the sessions opened on first use.
@@ -100,7 +102,14 @@ func openAgentTools(r *http.Request, cur agents.Current, m chatModel, fetched []
 	allowed := cur.Tools()
 	t := &agentTools{cur: cur}
 	share := slices.DeleteFunc(slices.Clone(allowed), func(n string) bool { return n == agents.UseSkill })
-	if m.Hosted == "" && len(share) > 0 && agentShareTools != nil {
+	// A hosted model reads only the shares the agent's file names: a person
+	// chose to send those files out of the house when adding it.
+	names, all := cur.Shares()
+	if !all {
+		t.shares = names
+	}
+	reads := len(names) > 0 || (all && m.Hosted == "")
+	if reads && len(share) > 0 && agentShareTools != nil {
 		session, tools, err := agentShareTools(agentPrefix+cur.Record.Name, share).Open(r.Context())
 		if err != nil {
 			fmt.Printf("agent/%s: %v; answering without the shared folders\n", cur.Record.Name, err)
@@ -195,6 +204,9 @@ func (t *agentTools) note(shares []string) string {
 		}
 	}
 	n := "You can read the folders the house shares, with " + strings.Join(names, ", ") + ". "
+	if t.shares != nil {
+		shares = t.shares
+	}
 	if len(shares) > 0 {
 		n += "The shares: " + strings.Join(shares, ", ") + ". "
 	}
@@ -235,6 +247,37 @@ func (t *agentTools) run(r *http.Request, call chat.ToolCall) string {
 	}
 	if t.session == nil || strings.HasPrefix(call.Function.Name, "mcp__") {
 		return fmt.Sprintf("%s isn't offered to this agent.", call.Function.Name)
+	}
+	if t.shares == nil {
+		return t.session.Call(r.Context(), call.Function.Name, call.Function.Arguments)
+	}
+	return t.callNamedShares(r, call)
+}
+
+// callNamedShares runs a share tool for an agent whose file names its
+// shares: a call to any other share is refused, and list_shares lists only
+// the named ones.
+func (t *agentTools) callNamedShares(r *http.Request, call chat.ToolCall) string {
+	if call.Function.Name == "list_shares" {
+		out := t.session.Call(r.Context(), call.Function.Name, call.Function.Arguments)
+		var keep []string
+		for _, line := range strings.Split(out, "\n") {
+			name, _, ok := strings.Cut(line, ": on ")
+			if ok && slices.Contains(t.shares, name) {
+				keep = append(keep, line)
+			}
+		}
+		if len(keep) == 0 {
+			return "None of this agent's shares (" + strings.Join(t.shares, ", ") + ") is in the house now."
+		}
+		return strings.Join(keep, "\n") + "\n"
+	}
+	var in struct {
+		Share string `json:"share"`
+	}
+	_ = json.Unmarshal([]byte(call.Function.Arguments), &in)
+	if !slices.Contains(t.shares, in.Share) {
+		return fmt.Sprintf("This agent can't read the share %q. It may read: %s.", in.Share, strings.Join(t.shares, ", "))
 	}
 	return t.session.Call(r.Context(), call.Function.Name, call.Function.Arguments)
 }

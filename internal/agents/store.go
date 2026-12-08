@@ -27,8 +27,10 @@ type Record struct {
 	// Servers are MCP servers the file named. Tools are the tools it named,
 	// in Jaggery's names; nil means it named none, so it may have all of
 	// them.
-	Servers []string  `json:"servers,omitempty"`
-	Tools   []string  `json:"tools"`
+	Servers []string `json:"servers,omitempty"`
+	Tools   []string `json:"tools"`
+	// Shares are the shared folders it named; nil means it named none.
+	Shares  []string  `json:"shares,omitempty"`
 	AddedAt time.Time `json:"added_at"`
 }
 
@@ -43,6 +45,9 @@ type Info struct {
 	Skills  []string     `json:"skills,omitempty"`
 	Tools   []string     `json:"tools,omitempty"`
 	Servers []ServerInfo `json:"servers,omitempty"`
+	// Shares are the shared folders it may read, when its file names
+	// them; none named means every share, for a model in the house.
+	Shares []string `json:"shares,omitempty"`
 	// AsksForMore is Current.AsksForMore: what its file asks for beyond
 	// what was added.
 	AsksForMore []string `json:"asks_for_more,omitempty"`
@@ -122,7 +127,7 @@ func Add(dir, path string, now time.Time) (Pack, []Record, error) {
 	}
 	var added []Record
 	for _, a := range p.Agents {
-		r := Record{Name: a.Name, Path: abs, File: a.Path, Servers: a.Servers, Tools: a.Tools, AddedAt: now.UTC()}
+		r := Record{Name: a.Name, Path: abs, File: a.Path, Servers: a.Servers, Tools: a.Tools, Shares: a.Shares, AddedAt: now.UTC()}
 		if i, ok := byName[a.Name]; ok {
 			if list[i].Path != abs {
 				return Pack{}, nil, fmt.Errorf("an agent named %q is already added from %s: remove it first with jag agent remove %s", a.Name, list[i].Path, a.Name)
@@ -210,6 +215,11 @@ func moreThan(r Record, a Agent) []string {
 			more = append(more, "server "+s)
 		}
 	}
+	for _, s := range a.Shares {
+		if !contains(r.Shares, s) {
+			more = append(more, "share "+s)
+		}
+	}
 	if r.Tools != nil {
 		if a.Tools == nil {
 			more = append(more, "every tool (the file no longer lists its tools)")
@@ -256,6 +266,9 @@ func Infos(dir string, offered map[string][]string) []Info {
 func (c Current) Info(offered map[string][]string) Info {
 	i := Info{Name: c.Agent.Name, Description: c.Agent.Description, Model: c.Agent.Model,
 		Skills: c.Agent.Skills, Tools: c.Tools(), AsksForMore: c.AsksForMore}
+	if names, all := c.Shares(); !all {
+		i.Shares = names
+	}
 	byServer := map[string][]string{}
 	for _, t := range c.ServerTools(offered) {
 		s, _ := ToolServer(t)
