@@ -48,4 +48,17 @@ Jaggery is one Go binary, `jag`, with no cgo and five direct dependencies (see `
 - **No personal material** in code, tests or docs: example hosts like `nas` and `desktop`, people like Alex, addresses from `192.0.2.0/24`, `198.51.100.0/24`, `2001:db8::/32`, emails at `example.com`. CI checks.
 - **State files change through `internal/compat`**, so an older build can still read them after a rollback.
 
+## Working in small steps
+
+Each pull request takes `beta` from one working version to the next. A step is a spec, one slice from a spec's slices table, or a fix. Code that nothing calls yet is fine if it is tested; a half-built feature a person can reach is not.
+
+1. Start from the latest `beta`: `git fetch origin && git switch -c <step> origin/beta`.
+2. Build the step, with its tests and its docs.
+3. Run `scripts/ci-local.sh`. It must end "all CI checks passed locally".
+4. Push and open a pull request against `beta`, with [the template](../../.github/pull_request_template.md) filled in. Name the slice it is, for example "M2 of tech-specs/house-agents.md".
+5. Merge once GitHub's CI passes, with the review [releases.md](../../tech-specs/releases.md#merging-into-beta) asks for. Pull requests are squash-merged. Changes to Markdown files and `tech-specs/` only skip GitHub's CI, so for those the local run is the check.
+6. Go back to step 1 for the next step. Build it on what merged, not on a branch still waiting.
+
+If a later step needs something from one that hasn't merged, wait for it, or make the shared part its own step and merge that first.
+
 Next: [testing](testing.md).
