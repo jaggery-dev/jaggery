@@ -368,7 +368,7 @@ func TestAgentReadsTheSharesItNames(t *testing.T) {
 	if got := call("list_shares", "{}"); got != "recipes: on nas, read-only\n" {
 		t.Errorf("list_shares: %q", got)
 	}
-	if n := tools.note([]string{"recipes", "notes"}); !strings.Contains(n, "You may use only these (a share, or a file or folder in one): recipes.") {
+	if n := tools.note([]string{"recipes", "notes"}); !strings.Contains(n, `You may use only these: all of share "recipes".`) {
 		t.Errorf("note: %s", n)
 	}
 
@@ -471,6 +471,8 @@ func TestAgentUsesOnlyThePathsItNames(t *testing.T) {
 		{"the top, listed", "list_dir", `{"share":"family-share"}`, []string{"/ in family-share:", "Recipes/  folder", "Todo.md  1 KB"}, []string{"Baby Diary", "Important"}},
 		{"the top, searched", "search", `{"share":"family-share","query":"milk"}`, []string{"Todo.md:3: buy milk", "Recipes/Coco Cake.md:2"}, []string{"Baby Diary", "Grocery"}},
 		{"another share", "read_file", `{"share":"jag-share","path":"Todo.md"}`, []string{`can't use the share "jag-share"`}, nil},
+		{"the share's name in front of the path", "read_file", `{"share":"family-share","path":"family-share/Todo.md"}`, []string{"the file"}, nil},
+		{"the share's name in front of another file", "read_file", `{"share":"family-share","path":"family-share/Baby Diary.md"}`, []string{"can't use family-share/Baby Diary.md"}, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -486,6 +488,13 @@ func TestAgentUsesOnlyThePathsItNames(t *testing.T) {
 				}
 			}
 		})
+	}
+	if last := shares.asked[len(shares.asked)-1]; !strings.Contains(strings.Join(shares.asked, "\n"), `"path":"Todo.md","share":"family-share"`) {
+		t.Errorf("the prefixed path wasn't passed on as Todo.md: %s", last)
+	}
+	want := `You may use only these: in share "family-share", the paths "Todo.md", "Recipes" (give share "family-share" and path "Todo.md").`
+	if n := tools.note(nil); !strings.Contains(n, want) {
+		t.Errorf("note: %s", n)
 	}
 	for _, a := range shares.asked {
 		if strings.Contains(a, "Baby Diary") || strings.Contains(a, "Important") || strings.Contains(a, "jag-share") {

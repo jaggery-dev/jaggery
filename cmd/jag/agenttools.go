@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -210,7 +211,7 @@ func (t *agentTools) note(shares []string) string {
 	}
 	n := "You can read the folders the house shares, with " + strings.Join(names, ", ") + ". "
 	if t.shares != nil {
-		n += "You may use only these (a share, or a file or folder in one): " + strings.Join(t.shares, ", ") + ". "
+		n += "You may use only these: " + sharesForModel(t.shares) + " "
 	} else if len(shares) > 0 {
 		n += "The shares: " + strings.Join(shares, ", ") + ". "
 	}
@@ -294,7 +295,20 @@ func (t *agentTools) callNamedShares(r *http.Request, call chat.ToolCall) string
 		return fmt.Sprintf("This agent can't use the share %q. It may use: %s.", in.Share, strings.Join(t.shares, ", "))
 	}
 	p := cleanSharePath(in.Path)
-	if slices.ContainsFunc(bases, func(b string) bool { return agents.Within(b, p) }) {
+	allowedPath := func(p string) bool {
+		return slices.ContainsFunc(bases, func(b string) bool { return agents.Within(b, p) })
+	}
+	// Small models often put the share's name in front of the path, as
+	// the agent's shares entries write it: take that to mean the same file.
+	if rest, cut := strings.CutPrefix(p, in.Share+"/"); cut && !allowedPath(p) && allowedPath(rest) {
+		var args map[string]any
+		if json.Unmarshal([]byte(call.Function.Arguments), &args) == nil {
+			args["path"] = rest
+			raw, _ := json.Marshal(args)
+			call.Function.Arguments, p = string(raw), rest
+		}
+	}
+	if allowedPath(p) {
 		return run()
 	}
 	refused := fmt.Sprintf("This agent can't use %s in %s. It may use: %s.", orTop(p), in.Share, strings.Join(t.shares, ", "))
@@ -315,6 +329,33 @@ func (t *agentTools) callNamedShares(r *http.Request, call chat.ToolCall) string
 		})
 	}
 	return refused
+}
+
+// sharesForModel says which shares, files and folders an agent may use, in
+// the terms of the tools' arguments: share, and path inside it.
+func sharesForModel(entries []string) string {
+	var order []string
+	paths := map[string][]string{}
+	for _, e := range entries {
+		share, inside := agents.SplitShare(e)
+		if _, seen := paths[share]; !seen {
+			order = append(order, share)
+		}
+		paths[share] = append(paths[share], inside)
+	}
+	var parts []string
+	for _, share := range order {
+		if slices.Contains(paths[share], "") {
+			parts = append(parts, fmt.Sprintf("all of share %q.", share))
+			continue
+		}
+		quoted := make([]string, len(paths[share]))
+		for i, p := range paths[share] {
+			quoted[i] = strconv.Quote(p)
+		}
+		parts = append(parts, fmt.Sprintf("in share %q, the paths %s (give share %q and path %s).", share, strings.Join(quoted, ", "), share, quoted[0]))
+	}
+	return strings.Join(parts, " ")
 }
 
 // cleanSharePath is a path inside a share as the agent's entries write it:
