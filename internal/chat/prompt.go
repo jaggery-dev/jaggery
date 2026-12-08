@@ -43,6 +43,10 @@ const Instructions = "You are the house chat, an assistant for the people in thi
 	"Do what each message asks, at the length it asks for: when someone asks for a number of words, a story, a list or detail, write it in full. " +
 	"When no length is asked for, answer in a few clear sentences. Use plain words."
 
+// AgentInstructions open a request to an agent, after the agent's own: it
+// has its instructions, so the chat only says who is asking.
+const AgentInstructions = "Several people in this home share this conversation, so a message may come from anyone in the house."
+
 // ToolInstructions follow when the model may read the house's shared
 // folders.
 const ToolInstructions = "You can read the folders the house shares, with the tools. Use them when a question is about the house's own files or notes: " +
@@ -59,6 +63,9 @@ type Options struct {
 	Shares []string
 	// Skills is the house's skills as SkillsText wrote them.
 	Skills string
+	// Agent: the request goes to an agent, which brings its own
+	// instructions, skills and tools.
+	Agent bool
 }
 
 // Request is a built request: its messages, the first turn sent word for
@@ -124,6 +131,9 @@ func Build(c Conversation, facts []string, b Budget, ratio float64, opt Options)
 	summary := fitSummary(c.Summary, b.Summary, ratio)
 
 	system := Instructions
+	if opt.Agent {
+		system = AgentInstructions
+	}
 	if opt.Tools {
 		system += "\n" + ToolInstructions
 		if len(opt.Shares) > 0 {

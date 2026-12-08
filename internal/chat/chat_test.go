@@ -281,3 +281,24 @@ func TestBuildBringsBackToolUse(t *testing.T) {
 		t.Errorf("kept %d characters of a long result", len(got))
 	}
 }
+
+func TestBuildForAnAgent(t *testing.T) {
+	c := Conversation{Turns: turns(1, 5)}
+	b := Plan(8192, 0)
+	req, err := Build(c, []string{"Alex is vegetarian"}, b, 3, Options{Agent: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sys := req.Messages[0].Content
+	if !strings.HasPrefix(sys, AgentInstructions) || strings.Contains(sys, "You are the house chat") || !strings.Contains(sys, "Alex is vegetarian") {
+		t.Errorf("an agent's request: %q", sys)
+	}
+	// What an agent puts in front comes out of the room for turns.
+	b.Ahead = 3000
+	if b.Prompt() != Plan(8192, 0).Prompt()-3000 {
+		t.Errorf("prompt room %d", b.Prompt())
+	}
+	if got := CharTokens(300, 3); got != 100 {
+		t.Errorf("CharTokens = %d", got)
+	}
+}

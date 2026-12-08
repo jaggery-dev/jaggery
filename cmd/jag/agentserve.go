@@ -33,25 +33,12 @@ const agentPrefix = "agent/"
 func agentModels(snap house.Snapshot) []router.MergedModel {
 	var out []router.MergedModel
 	seen := map[string]bool{}
-	add := func(name, machine string) {
-		if seen[name] {
-			return
-		}
-		seen[name] = true
-		out = append(out, router.MergedModel{ID: agentPrefix + name, Object: "model", OwnedBy: "jaggery agent on " + machine})
-	}
-	if dir, err := identity.StateDir(); err == nil {
-		for _, i := range agents.Infos(dir, nil) {
-			add(i.Name, snap.Self.Name)
-		}
-	}
-	for _, m := range sortedPeers(snap) {
-		if !m.Reachable || m.Incompatible {
+	for _, a := range houseAgents(snap) {
+		if seen[a.info.Name] {
 			continue
 		}
-		for _, i := range m.Inventory.Agents {
-			add(i.Name, m.Name)
-		}
+		seen[a.info.Name] = true
+		out = append(out, router.MergedModel{ID: agentPrefix + a.info.Name, Object: "model", OwnedBy: "jaggery agent on " + a.machine})
 	}
 	return out
 }

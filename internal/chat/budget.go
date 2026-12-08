@@ -26,6 +26,9 @@ type Budget struct {
 	Summary int // most the summary of older turns may take
 	Skills  int // most the house's skills may take
 	Margin  int // kept spare for estimation error and the chat template
+	// Ahead is what an agent puts before the chat's messages: its
+	// instructions, skills and tools. 0 for a model.
+	Ahead int
 }
 
 // Plan shares out a context. maxReply caps the reply where the model's
@@ -49,9 +52,9 @@ func Plan(context, maxReply int) Budget {
 	return b
 }
 
-// Prompt is what is left for the prompt once the reply and margin are kept
-// free.
-func (b Budget) Prompt() int { return b.Context - b.Reply - b.Margin }
+// Prompt is what is left for the prompt once the reply and margin, and what
+// an agent puts in front, are kept free.
+func (b Budget) Prompt() int { return b.Context - b.Reply - b.Margin - b.Ahead }
 
 func clamp(n, lo, hi int) int {
 	return max(lo, min(n, hi))
@@ -136,8 +139,13 @@ const perMessage = 8
 
 // Tokens estimates text's tokens for a model at ratio characters per token.
 func Tokens(text string, ratio float64) int {
+	return CharTokens(utf8.RuneCountInString(text), ratio)
+}
+
+// CharTokens is the estimated size of chars characters.
+func CharTokens(chars int, ratio float64) int {
 	if ratio <= 0 {
 		ratio = defaultRatio
 	}
-	return int(math.Ceil(float64(utf8.RuneCountInString(text)) / ratio))
+	return int(math.Ceil(float64(chars) / ratio))
 }

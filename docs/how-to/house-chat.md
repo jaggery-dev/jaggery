@@ -1,6 +1,6 @@
 # Chat with the house's models
 
-The Chat tab on the page (`jaggery.local`) keeps threads for the whole house: as many conversations as you like, each with its own model. It uses a model from the house unless someone picks another, and nothing needs setting up. For file uploads, images or accounts, install a chat app such as Open WebUI and point it at `ai.local`.
+The Chat tab on the page (`jaggery.local`) keeps threads for the whole house: as many conversations as you like, each with its own model or one of the house's [agents](house-agents.md). It uses a model from the house unless someone picks another, and nothing needs setting up. For file uploads, images or accounts, install a chat app such as Open WebUI and point it at `ai.local`.
 
 **Everyone on the home network can read every thread and the memory.** There are no accounts. Don't put anything in it you wouldn't say in the kitchen.
 
@@ -20,6 +20,16 @@ The Chat tab on the page (`jaggery.local`) keeps threads for the whole house: as
 - Each request is fitted to the context the model really runs with, as its runtime reports it (`jag models` shows it, for example `loaded, 8k context`). A model that isn't loaded is planned at 4k until its runtime says. For hosted models, list each model's context in `providers.json` ([hosted models](hosted-models.md)).
 - When a thread gets too long for the model, its oldest turns are summarised after an answer, while you read. The tab still shows every turn; a dashed line marks where the model starts seeing only the summary.
 - Someone looking at the same thread from another device sees the answer being written. Stop ends the answer from any device, and keeps what was written so far.
+
+## Agents
+
+The model list also has the house's agents (`jag agent add`), under **Agents**. Pick one to talk to it in a thread, as you would pick a model.
+
+- The agent follows its own instructions and skills, and uses its own tools and MCP servers, on the machine that has it. The chat sends it memory, the summary and the thread's turns, and leaves out its own instructions, the house's skills and the shared folders' tools.
+- Its tool calls aren't shown in the thread: `jag agent log` on the agent's machine and `jag activity` show them.
+- Each request is fitted to the context of the agent's model, less what the agent adds in front: its instructions, skills and tools. Older turns are summarised with the agent's model directly.
+- An agent whose model is hosted is marked "leaves the house".
+- If an agent is removed, its threads stay: pick another model or agent to carry on.
 
 ## Reading the shared folders
 
