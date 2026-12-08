@@ -311,3 +311,34 @@ func TestAgentListShowsWhatItCanUse(t *testing.T) {
 		t.Errorf("agent %+v", a)
 	}
 }
+
+// A person can share a folder, add an agent, an app or an MCP server before
+// jag up has made the state folder.
+func TestAddsBeforeTheStateFolderExists(t *testing.T) {
+	_, url := startWeather(t)
+	folder := t.TempDir()
+	writeFiles(t, folder, map[string]string{"agents/kitchen.md": "---\nname: kitchen\ndescription: Plans meals.\n---\nPlan meals.\n"})
+	cases := []struct {
+		name string
+		run  func() error
+	}{
+		{"share", func() error { return share([]string{"add", folder, "--name", "recipes"}) }},
+		{"agent", func() error { return agentCmd([]string{"add", folder}) }},
+		{"app", func() error { return appsCmd([]string{"add", "photos", "--url", "http://192.0.2.10:2342"}) }},
+		{"mcp", func() error {
+			return mcpCmd([]string{"add", "weather", url, "--header", "Authorization: Bearer sk-test"})
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "jaggery")
+			t.Setenv("JAGGERY_STATE_DIR", dir)
+			if _, err := captureStdout(t, c.run); err != nil {
+				t.Fatal(err)
+			}
+			if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o700 {
+				t.Errorf("state folder: %v, %v", info, err)
+			}
+		})
+	}
+}
