@@ -101,6 +101,8 @@ func TestOpenAsksForMore(t *testing.T) {
 		{"new share", "shares: recipes\n", "shares: recipes, notes\n", []string{"share notes"}},
 		{"shares named after", "", "shares: recipes\n", []string{"share recipes"}},
 		{"shares narrowed", "shares: recipes, notes\n", "shares: recipes\n", nil},
+		{"narrowed to a file", "shares: family\n", "shares: family/Todo.md\n", nil},
+		{"a file to its folder", "shares: family/Recipes/cake.md\n", "shares: family/Recipes\n", []string{"share family/Recipes"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -309,6 +311,8 @@ func TestShares(t *testing.T) {
 		{"named after it was added", []string{"recipes", "notes"}, []string{"recipes"}, []string{"recipes"}, false},
 		{"named, none recorded", []string{"recipes"}, nil, []string{}, false},
 		{"shares: with no names", []string{}, nil, []string{}, false},
+		{"a file in a recorded share", []string{"family/Todo.md"}, []string{"family"}, []string{"family/Todo.md"}, false},
+		{"a share wider than recorded", []string{"family"}, []string{"family/Todo.md"}, []string{}, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -337,6 +341,24 @@ func TestSharesField(t *testing.T) {
 		}
 		if !reflect.DeepEqual(a.Shares, c.want) || len(a.Unused) != 0 {
 			t.Errorf("%q: shares %#v, unused %v", c.front, a.Shares, a.Unused)
+		}
+	}
+}
+
+func TestCleanShareEntry(t *testing.T) {
+	for _, c := range []struct{ in, want, err string }{
+		{"recipes", "recipes", ""},
+		{"family/Recipes/", "family/Recipes", ""},
+		{"family/./Recipes//cake.md", "family/Recipes/cake.md", ""},
+		{"family/.", "family", ""},
+		{"family/Recipes/../Todo.md", "family/Todo.md", ""},
+		{"family/../other", "", "outside the share"},
+		{"family//etc", "", "without a leading /"},
+		{"/Todo.md", "", "no share name"},
+	} {
+		got, err := CleanShareEntry(c.in)
+		if got != c.want || (c.err == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.err)) {
+			t.Errorf("%q: %q, %v", c.in, got, err)
 		}
 	}
 }

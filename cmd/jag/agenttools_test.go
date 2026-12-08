@@ -350,7 +350,7 @@ func TestAgentReadsTheSharesItNames(t *testing.T) {
 		t.Errorf("named share: %q", got)
 	}
 	for _, args := range []string{`{"share":"notes","path":"diary.md"}`, `{"path":"diary.md"}`} {
-		if got := call("read_file", args); !strings.Contains(got, "can't read the share") {
+		if got := call("read_file", args); !strings.Contains(got, "can't use the share") {
 			t.Errorf("%s: %q", args, got)
 		}
 	}
@@ -361,7 +361,7 @@ func TestAgentReadsTheSharesItNames(t *testing.T) {
 	if got := call("list_shares", "{}"); got != "recipes: on nas, read-only\n" {
 		t.Errorf("list_shares: %q", got)
 	}
-	if n := tools.note([]string{"recipes", "notes"}); !strings.Contains(n, "The shares: recipes.") {
+	if n := tools.note([]string{"recipes", "notes"}); !strings.Contains(n, "You may use only these (a share, or a file or folder in one): recipes.") {
 		t.Errorf("note: %s", n)
 	}
 
@@ -418,6 +418,71 @@ func TestAgentAddSaysWhereSharedFilesGo(t *testing.T) {
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("%q missing from:\n%s", want, out)
+		}
+	}
+}
+
+// cannedShares answers each share tool with a fixed reply, and keeps the
+// calls that reached it.
+type cannedShares struct {
+	replies map[string]string
+	asked   []string
+}
+
+func (c *cannedShares) Call(_ context.Context, name, args string) string {
+	c.asked = append(c.asked, name+" "+args)
+	return c.replies[name]
+}
+func (c *cannedShares) Close() {}
+
+// An agent whose file names files and folders inside a share uses only
+// those: other paths are refused, and listings and searches above them are
+// cut to them.
+func TestAgentUsesOnlyThePathsItNames(t *testing.T) {
+	shares := &cannedShares{replies: map[string]string{
+		"read_file": "the file",
+		"list_dir": "/ in family-share:\nRecipes/  folder  2026-12-01 10:00\nBaby Diary.md  2 KB  text/markdown  2026-12-01 10:00\n" +
+			"Todo.md  1 KB  text/markdown  2026-12-01 10:00\nImportant Stuff.md  1 KB  text/markdown  2026-12-01 10:00\n",
+		"search": "Todo.md:3: buy milk\nBaby Diary.md:9: milk at 6am\nRecipes/Coco Cake.md:2: 1/2 cup milk\nGrocery.md (name)\n",
+	}}
+	tools := &agentTools{session: shares, shares: []string{"family-share/Todo.md", "family-share/Recipes"}}
+	r := httptest.NewRequest(http.MethodPost, "/", nil)
+	call := func(name, args string) string {
+		c := chat.ToolCall{}
+		c.Function.Name, c.Function.Arguments = name, args
+		return tools.run(r, c)
+	}
+	cases := []struct {
+		name, tool, args string
+		want, notWant    []string
+	}{
+		{"a named file", "read_file", `{"share":"family-share","path":"Todo.md"}`, []string{"the file"}, nil},
+		{"in a named folder", "read_file", `{"share":"family-share","path":"Recipes/Coco Cake.md"}`, []string{"the file"}, nil},
+		{"tidied path", "read_file", `{"share":"family-share","path":"/Recipes/../Todo.md"}`, []string{"the file"}, nil},
+		{"another file", "read_file", `{"share":"family-share","path":"Baby Diary.md"}`, []string{"can't use Baby Diary.md"}, nil},
+		{"escaping a named folder", "read_file", `{"share":"family-share","path":"Recipes/../Important Stuff.md"}`, []string{"can't use Important Stuff.md"}, nil},
+		{"the top, listed", "list_dir", `{"share":"family-share"}`, []string{"/ in family-share:", "Recipes/  folder", "Todo.md  1 KB"}, []string{"Baby Diary", "Important"}},
+		{"the top, searched", "search", `{"share":"family-share","query":"milk"}`, []string{"Todo.md:3: buy milk", "Recipes/Coco Cake.md:2"}, []string{"Baby Diary", "Grocery"}},
+		{"another share", "read_file", `{"share":"jag-share","path":"Todo.md"}`, []string{`can't use the share "jag-share"`}, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := call(c.tool, c.args)
+			for _, w := range c.want {
+				if !strings.Contains(got, w) {
+					t.Errorf("%q missing from %q", w, got)
+				}
+			}
+			for _, w := range c.notWant {
+				if strings.Contains(got, w) {
+					t.Errorf("%q in %q", w, got)
+				}
+			}
+		})
+	}
+	for _, a := range shares.asked {
+		if strings.Contains(a, "Baby Diary") || strings.Contains(a, "Important") || strings.Contains(a, "jag-share") {
+			t.Errorf("a refused call reached the share: %s", a)
 		}
 	}
 }

@@ -204,6 +204,13 @@ func ParseAgent(path string, data []byte) (Agent, error) {
 		if a.Shares == nil {
 			a.Shares = []string{} // named, but none: no shares at all
 		}
+		for i, e := range a.Shares {
+			clean, err := CleanShareEntry(e)
+			if err != nil {
+				return Agent{}, fileErr(path, err)
+			}
+			a.Shares[i] = clean
+		}
 	}
 	if err := a.readServers(root.vals["mcpServers"]); err != nil {
 		return Agent{}, fileErr(path, err)
