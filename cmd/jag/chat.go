@@ -114,6 +114,9 @@ type chatModel struct {
 	// Tools: its runtime says it can call tools.
 	Tools bool `json:"tools,omitempty"`
 	size  uint64
+	// guessed: no runtime has said the context yet (the model isn't
+	// loaded), so Context is UnknownContext.
+	guessed bool
 }
 
 // chatModels lists the approved models in the house that can chat, then the
@@ -164,12 +167,12 @@ func chatModels(machines []house.Machine, providers []chatProvider, known map[st
 			if anyLoaded && !c.loaded {
 				continue
 			}
-			n := c.context
+			n, guessed := c.context, false
 			if n <= 0 {
-				n = chat.UnknownContext
+				n, guessed = chat.UnknownContext, true
 			}
 			if cm.Context == 0 || n < cm.Context {
-				cm.Context = n
+				cm.Context, cm.guessed = n, guessed
 			}
 		}
 		cm.Loaded = anyLoaded

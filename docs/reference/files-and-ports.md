@@ -25,11 +25,14 @@ AI runtimes the agent looks for on its own machine: Ollama 11434, LM Studio 1234
 | `tools.json` | Apps seen on the network, for the page's alerts | No |
 | `shares.json` | Folders this machine lends | No: `jag share` |
 | `agents.json` | Agents added on this machine, and what each file asked for when added | No: `jag agent` |
+| `mcp.json` | MCP servers added on this machine, with the tool list kept when each was added | No: `jag mcp` |
+| `mcp-<name>.headers` | A server's headers, such as an API key, readable only by you | No: `jag mcp add` |
 | `apps.json` | Apps and links added to the page from this machine, and the names given to its apps | No: `jag apps` |
 | `chat-conversation.json`, `chat-home.json` | The house chat's conversation and its summary, and that it lives here | No: the Chat tab, `jag chat` |
 | `chat/` | The house chat's `memory.md` and saved chats; the one folder here that can be lent | **Yes**: [how-to](../how-to/house-chat.md#the-chat-folder) |
 | `files/` | Shared-folder access log, a file per day (30 days) | No: `jag files log` |
 | `activity/` | Model requests, a file per day (30 days) | No: `jag activity` |
+| `agent-log/` | Agents' calls to MCP servers, a file per day (30 days): tool names and sizes, not what was sent | No: `jag agent log` |
 | `runtimes.json` | AI runtimes on ports other than their defaults | **Yes**: [how-to](../how-to/use-ai-local.md#a-runtime-on-another-port) |
 | `ai-pause.json` | This machine's AI pause, while it lasts | No: `jag ai pause`, `jag ai resume` |
 | `providers.json` | Hosted model providers, caps and groups | **Yes**: [how-to](../how-to/hosted-models.md) |

@@ -30,6 +30,7 @@ import (
 	"github.com/jaggery-dev/jaggery/internal/inventory"
 	"github.com/jaggery-dev/jaggery/internal/languard"
 	"github.com/jaggery-dev/jaggery/internal/licences"
+	"github.com/jaggery-dev/jaggery/internal/mcpservers"
 	"github.com/jaggery-dev/jaggery/internal/modelwatch"
 	"github.com/jaggery-dev/jaggery/internal/netif"
 	"github.com/jaggery-dev/jaggery/internal/pairing"
@@ -61,6 +62,7 @@ usage:
   jag apps            the apps on the page; add your own (jag apps add <name> --port <port>)
   jag share           folders this machine lends to models and agents (jag share add <folder>)
   jag agent           ready-made agents apps use on ai.local (jag agent add <path>)
+  jag mcp             MCP servers agents can use (jag mcp add <name> <url>)
   jag files [log]     what models and agents read and changed in shares (jag files restore)
   jag chat            where the house chat on the page lives (jag chat here moves it)
   jag version         show this build's version
@@ -151,6 +153,8 @@ func run(cmd string, args []string) error {
 		err = share(args)
 	case "agent", "agents":
 		err = agentCmd(args)
+	case "mcp":
+		err = mcpCmd(args)
 	case "chat":
 		err = chatCmd(args)
 	case "files":
@@ -204,6 +208,10 @@ func up() error {
 		return err
 	}
 	activityLog.Prune(time.Now())
+	if agentCalls, err = mcpservers.OpenLog(stateDir); err != nil {
+		return err
+	}
+	agentCalls.Prune(time.Now())
 	modelLedger = modelwatch.Open(stateDir)
 	approvalList = startApprovals(stateDir, modelLedger)
 	toolSeen = openToolLedger(stateDir)

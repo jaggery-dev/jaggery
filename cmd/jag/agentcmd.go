@@ -10,6 +10,7 @@ import (
 	"github.com/jaggery-dev/jaggery/internal/agents"
 	"github.com/jaggery-dev/jaggery/internal/house"
 	"github.com/jaggery-dev/jaggery/internal/identity"
+	"github.com/jaggery-dev/jaggery/internal/mcpservers"
 	"github.com/jaggery-dev/jaggery/internal/router"
 	"github.com/jaggery-dev/jaggery/internal/shares"
 )
@@ -17,6 +18,7 @@ import (
 const agentHelp = `usage: jag agent                  agents on ai.local, house-wide
        jag agent add <path>       offer the agents in a file or folder on this machine
        jag agent remove <name>    stop offering an agent (its files are untouched)
+       jag agent log [day]        this machine's agents' calls to MCP servers
 
 An agent is a model with instructions and skills, written as a Claude Code
 agent file (agents/<name>.md) with Agent Skills folders
@@ -27,8 +29,10 @@ Apps use an agent as the model agent/<name> on http://ai.local/v1, from any
 machine in the house. Its files are read for every request, so edits apply at
 once. An agent can read the house's shared folders, and fetch a skill too long
 to go in whole, with a model that can call tools. The tools it may use are
-fixed by jag agent add: an edit can narrow them, not add to them. MCP servers
-named in an agent's file are not used yet.
+fixed by jag agent add: an edit can narrow them, not add to them. It uses MCP
+servers added on this machine with jag mcp add, when its file names them.
+
+jag agent log [day] shows this machine's agents' calls to MCP servers.
 
 Agents are added and removed only on the machine that holds their files.
 `
@@ -43,6 +47,9 @@ func agentCmd(args []string) error {
 	if isHelpFlag(args[0]) {
 		fmt.Print(agentHelp)
 		return nil
+	}
+	if args[0] == "log" {
+		return agentLog(args[1:])
 	}
 	if jsonOutput {
 		return errJSONNotHere("jag agent " + args[0])
@@ -68,7 +75,11 @@ func agentCmd(args []string) error {
 			printAdded(dir, snap, p, a, recs[i])
 		}
 		for _, s := range p.Servers {
-			fmt.Printf("\nthe folder's .mcp.json names the server %q; it is not used\n", s.Name)
+			if cmd := s.AddCommand(); cmd != "" {
+				fmt.Printf("\nthe folder's .mcp.json names the server %q; Jaggery uses only servers a person adds: %s\n", s.Name, cmd)
+			} else {
+				fmt.Printf("\nthe folder's .mcp.json names the server %q, a local program, which Jaggery doesn't run\n", s.Name)
+			}
 		}
 		return nil
 	case "remove", "rm":
@@ -117,17 +128,21 @@ func printAdded(dir string, snap house.Snapshot, p agents.Pack, a agents.Agent, 
 		fmt.Printf("  tools      %s, on the house's shared folders, read-only\n", strings.Join(t, ", "))
 		fmt.Printf("             (for models in the house that can call tools, with at least an 8k context)\n")
 	}
-	var later []string
-	for _, t := range r.Tools {
-		if strings.HasPrefix(t, "mcp__") {
-			later = append(later, t)
+	offered := mcpservers.Offered(dir)
+	byServer := map[string][]string{}
+	for _, t := range cur.ServerTools(offered) {
+		s, _ := agents.ToolServer(t)
+		byServer[s] = append(byServer[s], strings.TrimPrefix(t, "mcp__"+s+"__"))
+	}
+	for _, s := range r.Servers {
+		switch _, added := mcpservers.Find(dir, s); {
+		case !added:
+			fmt.Printf("  server     %s isn't added on this machine: add it with jag mcp add %s <url>\n", s, s)
+		case len(byServer[s]) == 0:
+			fmt.Printf("  server     %s: none of its tools offered (jag mcp shows them)\n", s)
+		default:
+			fmt.Printf("  server     %s: %s\n", s, strings.Join(byServer[s], ", "))
 		}
-	}
-	if len(r.Servers) > 0 {
-		later = append(later, "MCP servers "+strings.Join(r.Servers, ", "))
-	}
-	if len(later) > 0 {
-		fmt.Printf("  not used yet: %s\n", strings.Join(later, "; "))
 	}
 	if len(a.Unused) > 0 {
 		fmt.Printf("  not read here: %s\n", strings.Join(a.Unused, ", "))

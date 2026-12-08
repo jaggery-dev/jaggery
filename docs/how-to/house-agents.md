@@ -45,18 +45,42 @@ Pick five dinners for the week, one with fish, none repeated from last week.
 - `maxTurns`: how many times one answer may go back to the tools, from 1 to 8. The default is 4.
 - The text after the second `---` is the agent's instructions.
 
-Other fields Claude Code reads, such as `color` or `hooks`, are ignored. `mcpServers` is read but not used yet.
+- `mcpServers`: MCP servers the agent uses, by the name a person added them under, below.
+
+Other fields Claude Code reads, such as `color` or `hooks`, are ignored.
 
 ## Tools
 
 An agent can read the house's shared folders ([shared folders](share-folders.md)), with the same read-only tools an MCP client gets: `list_shares`, `list_dir`, `read_file` and `search`. Claude Code's `Read`, `Grep`, `Glob` and `LS` mean the same ones. Other Claude Code tools, such as `Bash` or `Write`, have no equivalent and are left out.
 
-- Tools are offered only to models in the house whose runtime says they can call tools, with at least an 8k context. `jag models` shows both. Any other model gets the instructions and skills, without tools.
+- Tools are offered only to models in the house whose runtime says they can call tools, with at least an 8k context. `jag models` shows both. A model that isn't loaded yet, so its context isn't known, gets them too. Any other model gets the instructions and skills, without tools.
 - An agent on a hosted model never gets the shared folders' tools, so the house's files don't leave through it. It can still fetch its own skills with `use_skill`.
 - Agents only read: they don't get `write_file` or `delete_file`, even on a writable share.
 - With `read_file` alone, a model has to guess file names. Give it `search` or `list_dir` too (`Grep` or `Glob` in Claude Code's names). The agent is told which shares exist.
 - What `jag agent add` recorded is the most the agent can use. An edit to the file can narrow its tools and applies at once; to give it more, run `jag agent add` again. `jag agent` marks an agent whose file asks for more.
 - Every read is in `jag files log`, under `agent/<name>`.
+
+## MCP servers
+
+An MCP server gives an agent tools of its own: the weather, a calendar, a home's lights. A person adds a server once, on the machine holding the agent:
+
+```sh
+jag mcp add weather https://mcp.example.com/weather --header 'Authorization: Bearer <key>'
+jag mcp add home http://homeassistant.local:8123/mcp
+jag mcp                    # the servers, their tools, and the agents that name them
+jag mcp remove weather
+```
+
+An agent uses a server when its file names it, in `mcpServers` or with a tool such as `mcp__weather__forecast`, and it was added with `jag agent add`. To the model a server's tool is `mcp__weather__forecast`. In `tools`, `mcp__weather` stands for all of the server's tools.
+
+- **Over HTTP only.** Jaggery doesn't run programs, so a server Claude Code starts as a local command (`npx ...`) isn't used. Run it behind an HTTP bridge and add that. A server written out in an agent's file or a plugin's `.mcp.json` isn't used either: `jag agent add` prints the `jag mcp add` command for it.
+- **Read-only.** Agents are offered only the tools the server marks read-only. `jag mcp add` lists the others as "may change things".
+- **The tool list is kept when the server is added.** A tool the server adds later isn't offered.
+- **Headers are kept in a file readable only by you,** and sent only to that server. They're never shown again. Headers aren't sent over plain `http://` to a server outside the house.
+- **A server outside the house sees what the model sends to its tools,** which can include what the app asked. `jag mcp add` says so.
+- **Agents on hosted models can use servers too,** because a person picked both for the agent.
+- **Each call is in `jag agent log`:** time, agent, app, server, tool, the sizes each way, how long it took and whether it failed. What was sent and returned isn't logged.
+- A server's text goes to the model, and could try to steer it. Add servers you trust.
 
 ## Add it
 
@@ -86,6 +110,6 @@ An agent doesn't take an app's own tools: a request that offers tools is refused
 
 ## What to know
 
-- Anyone on the home network can use an agent, as with every model on `ai.local`.
+- Anyone on the home network can use an agent, as with every model on `ai.local`, and so make it call its tools.
 - If the agent's folder is in a writable share, models and agents can change its instructions through the share. `jag agent add` warns about this. Share it read-only if only people should change it.
 - `jag activity` shows each request as `agent/kitchen (qwen3:8b)`. An answer that used tools is one line per round, with the tools called.

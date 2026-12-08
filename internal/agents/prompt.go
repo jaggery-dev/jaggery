@@ -92,8 +92,7 @@ func (c Current) FindSkill(name string) (Skill, bool) {
 // Tools are the house tools (HouseTools) the agent may be offered now: what
 // was recorded when it was added (nil: all of them), narrowed by the tools
 // its file lists today, less its disallowedTools. A file can narrow what was
-// recorded, never widen it. Servers' tools (mcp__...) come with jag mcp, in
-// a later version.
+// recorded, never widen it.
 func (c Current) Tools() []string {
 	var out []string
 	for _, t := range HouseTools {
@@ -107,6 +106,35 @@ func (c Current) Tools() []string {
 			continue
 		}
 		out = append(out, t)
+	}
+	return out
+}
+
+// ServerTools are the MCP servers' tools the agent may be offered now, as
+// mcp__<server>__<tool>. offered is, per server added on this machine, the
+// tools jag mcp offers agents. A server counts when the file names it now
+// and named it when it was added; its tools are then narrowed as Tools are.
+// "mcp__weather" in a tools list stands for all of weather's tools.
+func (c Current) ServerTools(offered map[string][]string) []string {
+	var out []string
+	for _, server := range c.Agent.Servers {
+		if !contains(c.Record.Servers, server) {
+			continue
+		}
+		for _, tool := range offered[server] {
+			full := ServerTool(server, tool)
+			names := func(list []string) bool { return contains(list, full) || contains(list, "mcp__"+server) }
+			if c.Record.Tools != nil && !names(c.Record.Tools) {
+				continue
+			}
+			if c.Agent.Tools != nil && !names(c.Agent.Tools) {
+				continue
+			}
+			if names(c.Agent.Disallowed) {
+				continue
+			}
+			out = append(out, full)
+		}
 	}
 	return out
 }
