@@ -235,3 +235,31 @@ func TestToolsNeverWidenWhatWasRecorded(t *testing.T) {
 		})
 	}
 }
+
+func TestServerTools(t *testing.T) {
+	offered := map[string][]string{"weather": {"forecast", "alerts"}, "notes": {"find"}}
+	cases := []struct {
+		name             string
+		recServers, now  []string
+		recTools, tools  []string
+		disallowed, want []string
+	}{
+		{"all of a recorded server", []string{"weather"}, []string{"weather"}, nil, nil, nil, []string{"mcp__weather__forecast", "mcp__weather__alerts"}},
+		{"a server named only now isn't used", []string{"weather"}, []string{"weather", "notes"}, nil, nil, nil, []string{"mcp__weather__forecast", "mcp__weather__alerts"}},
+		{"a server dropped from the file isn't used", []string{"weather", "notes"}, []string{"notes"}, nil, nil, nil, []string{"mcp__notes__find"}},
+		{"tools narrow", []string{"weather"}, []string{"weather"}, nil, []string{"mcp__weather__forecast"}, nil, []string{"mcp__weather__forecast"}},
+		{"a server's name stands for its tools", []string{"weather"}, []string{"weather"}, []string{"mcp__weather"}, []string{"mcp__weather"}, nil, []string{"mcp__weather__forecast", "mcp__weather__alerts"}},
+		{"recorded tools cap the file", []string{"weather"}, []string{"weather"}, []string{"mcp__weather__alerts"}, []string{"mcp__weather"}, nil, []string{"mcp__weather__alerts"}},
+		{"house tools only means no server tools", []string{"weather"}, []string{"weather"}, nil, []string{"read_file"}, nil, nil},
+		{"disallowed", []string{"weather"}, []string{"weather"}, nil, nil, []string{"mcp__weather__alerts"}, []string{"mcp__weather__forecast"}},
+		{"a server not added on this machine", []string{"garden"}, []string{"garden"}, nil, nil, nil, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cur := Current{Record: Record{Servers: c.recServers, Tools: c.recTools}, Agent: Agent{Servers: c.now, Tools: c.tools, Disallowed: c.disallowed}}
+			if got := cur.ServerTools(offered); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("got %v, want %v", got, c.want)
+			}
+		})
+	}
+}

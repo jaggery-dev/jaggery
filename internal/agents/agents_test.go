@@ -52,7 +52,7 @@ func TestParseAgentFromClaudeCode(t *testing.T) {
 	check("Model", a.Model, "")
 	check("Instructions", a.Instructions, "You help the household plan meals.\n\nUse the recipes in the house share.")
 	check("Skills", a.Skills, []string{"meal-plan"})
-	check("Servers", a.Servers, []string{"weather"})
+	check("Servers", a.Servers, []string{"weather", "notes", "git"})
 	check("Inline", a.Inline, []InlineServer{{Name: "notes", URL: "http://nas.local:9000/mcp"}, {Name: "git", Command: "uvx"}})
 	check("Tools", a.Tools, []string{"read_file", "search", "list_dir", "mcp__weather__forecast"})
 	check("Disallowed", a.Disallowed, []string(nil))
@@ -65,7 +65,7 @@ func TestParseAgentFromClaudeCode(t *testing.T) {
 		"maxTurns 12",
 		`tool "Bash(git:*)"`,
 		`tool "WebFetch"`,
-		`server "notes" (http://nas.local:9000/mcp) is written out`,
+		`server "notes" is written out in the file; Jaggery uses only the server a person adds under that name: jag mcp add notes http://nas.local:9000/mcp`,
 		`server "git" is a local program`,
 	} {
 		if !strings.Contains(notes, want) {
@@ -110,13 +110,18 @@ func TestParseAgent(t *testing.T) {
 				t.Errorf("disallowed = %#v", a.Disallowed)
 			}
 		}},
+		{"a tool's server counts as asked for", "name: a\ndescription: d\nmcpServers: notes\ntools: mcp__weather__forecast, mcp__notes, Read", func(t *testing.T, a Agent) {
+			if !reflect.DeepEqual(a.Servers, []string{"notes", "weather"}) {
+				t.Errorf("servers = %#v", a.Servers)
+			}
+		}},
 		{"servers as one line", "name: a\ndescription: d\nmcpServers: weather, notes", func(t *testing.T, a Agent) {
 			if !reflect.DeepEqual(a.Servers, []string{"weather", "notes"}) {
 				t.Errorf("servers = %#v", a.Servers)
 			}
 		}},
 		{"servers as a map", "name: a\ndescription: d\nmcpServers:\n  weather:\n    url: https://mcp.example.com/w", func(t *testing.T, a Agent) {
-			if len(a.Servers) != 0 || len(a.Inline) != 1 || a.Inline[0].AddCommand() != "jag mcp add weather https://mcp.example.com/w" {
+			if !reflect.DeepEqual(a.Servers, []string{"weather"}) || len(a.Inline) != 1 || a.Inline[0].AddCommand() != "jag mcp add weather https://mcp.example.com/w" {
 				t.Errorf("servers %#v inline %#v", a.Servers, a.Inline)
 			}
 		}},

@@ -1,6 +1,6 @@
 # Jaggery: ready-made agents for the house (track M)
 
-**Status: proposed 2026-12-08, with the proposed answer to each decision below; M1 to M3 built.** Each step is one pull request that leaves `beta` working ([working in small steps](../docs/development/README.md#working-in-small-steps)).
+**Status: proposed 2026-12-08, with the proposed answer to each decision below; M1 to M3 built; M4 being built in two steps.** Each step is one pull request that leaves `beta` working ([working in small steps](../docs/development/README.md#working-in-small-steps)).
 
 **Goal:** a person puts together a model, instructions, skills and tools into one named agent, at a terminal. Every app in the house can then use it as if it were a model on `ai.local`. The files are the ones Claude Code already uses (subagent files and Agent Skills folders), so agents and skills written for it, or shared on the internet, work in the house with little or no change.
 
@@ -82,7 +82,7 @@ An **Agent Skills** folder (`agentskills.io`): `skills/<name>/SKILL.md`, with `n
 
 **Fitting:** skills get their own share of the context: a quarter of what is left after the instructions, at most 2,000 tokens. Skills go into the instructions whole, in the order the file names them, while they fit: the most reliable way for a small model. A skill that doesn't fit is listed by name and description, and the model fetches it with `use_skill`, a tool the agent's machine answers itself. A model that can't call tools goes without those, and `jag agent add` says which they are. (Built in M3: an earlier draft listed every skill by name once one didn't fit, which gave a small model less than it had room for.)
 
-The house chat, being built separately and not yet merged, has its own skills and tool rounds. Whichever lands second moves the shared parts into one package rather than keeping two copies.
+The house chat landed first. Agents reuse its MCP toolbox, its model list and its fitting of tool results (M3). Each keeps its own rounds: the chat streams as it goes and keeps a conversation, while an agent answers one request.
 
 ## MCP servers
 
@@ -143,7 +143,7 @@ The inventory gains an optional `agents` list (name, description, model), which 
 | **M1** | `internal/agents`: the front matter reader, agent files, `SKILL.md` folders, plugin and `.claude` folder layouts, tool name mapping. | Table tests with real Claude Code agent and plugin files: fields read, fields listed as not used, lines refused with their number. |
 | **M2** | `jag agent add`, `list`, `remove`; `agents.json`; agents in the inventory and in `/v1/models`; `agent/<name>` reached from any machine and served with its model, instructions and skills, no tools yet. Split from M3 so the first step is something a person can use. | An app sends `agent/kitchen` to any machine and the answer follows the `meal-plan` skill; an edit to the file applies to the next request; refused with the machine's name when it is away. |
 | **M3** | Tools: the shares' read-only tools and `use_skill`, the tool rounds (through this machine's own `/mcp`), `tools` and `disallowedTools` applied, fitting. | The `kitchen` done-when without MCP, using the fake runtime from Q2 ([#9](https://github.com/jaggery-dev/jaggery/issues/9)): a skill followed, a recipe read and quoted, the read in `jag files log`. |
-| **M4** | `jag mcp add`, `list`, `allow`, `refresh`, `remove`; `mcp.json`; the header file; MCP tools in agents; `jag agent log`. | A fake MCP server in the test house: a read-only tool is called; a write tool isn't offered until allowed; a tool added by the server later isn't offered until refreshed. |
+| **M4** | In two steps. M4a: `jag mcp add`, `list`, `remove`; `mcp.json`; the header file; read-only MCP tools in agents; `jag agent log`. M4b: `jag mcp allow` and `refresh`, and the test-house scenario. A server's tools also count as asked for when only a `tools` entry names them, as Claude Code's agents do with their parent's servers. | A fake MCP server in the test house: a read-only tool is called; a write tool isn't offered until allowed; a tool added by the server later isn't offered until refreshed. |
 | **M5** | Agents on the page: listed with what each can reach, the model it uses, and its warnings. | The page on a phone shows `kitchen`, its skills, its servers and tools, and "asks for more" after the file is edited to ask for a new server. |
 | **M6** | Fitting refused with sizes, once the inventory reports each model's loaded context (H1). | A request too long for an 8k model is refused with the sizes and the context. |
 | **M7** | A week of use with two or three agents and real apps (Open WebUI, a phone app, a coding agent). Then `docs/how-to/agents.md`. | Notes here on decision 4, the slot sizes, and which Claude Code agents worked unchanged. |

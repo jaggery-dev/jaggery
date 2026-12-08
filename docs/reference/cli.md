@@ -25,6 +25,7 @@ usage:
   jag apps            the apps on the page; add your own (jag apps add <name> --port <port>)
   jag share           folders this machine lends to models and agents (jag share add <folder>)
   jag agent           ready-made agents apps use on ai.local (jag agent add <path>)
+  jag mcp             MCP servers agents can use (jag mcp add <name> <url>)
   jag files [log]     what models and agents read and changed in shares (jag files restore)
   jag chat            where the house chat on the page lives (jag chat here moves it)
   jag version         show this build's version
@@ -228,6 +229,7 @@ http://ai.local/mcp (streamable HTTP), on any machine.
 usage: jag agent                  agents on ai.local, house-wide
        jag agent add <path>       offer the agents in a file or folder on this machine
        jag agent remove <name>    stop offering an agent (its files are untouched)
+       jag agent log [day]        this machine's agents' calls to MCP servers
 
 An agent is a model with instructions and skills, written as a Claude Code
 agent file (agents/<name>.md) with Agent Skills folders
@@ -238,10 +240,51 @@ Apps use an agent as the model agent/<name> on http://ai.local/v1, from any
 machine in the house. Its files are read for every request, so edits apply at
 once. An agent can read the house's shared folders, and fetch a skill too long
 to go in whole, with a model that can call tools. The tools it may use are
-fixed by jag agent add: an edit can narrow them, not add to them. MCP servers
-named in an agent's file are not used yet.
+fixed by jag agent add: an edit can narrow them, not add to them. It uses MCP
+servers added on this machine with jag mcp add, when its file names them.
+
+jag agent log [day] shows this machine's agents' calls to MCP servers.
 
 Agents are added and removed only on the machine that holds their files.
+```
+
+## jag mcp
+
+```
+usage: jag mcp                                  MCP servers this machine's agents can use
+       jag mcp add <name> <url> [--header 'Name: value']...
+                                              add a server and keep its tool list
+       jag mcp remove <name>                  forget a server and its headers
+
+An MCP server gives agents tools: the weather, a calendar, a home's lights.
+Jaggery reaches servers over HTTP only; it doesn't run programs.
+
+jag mcp add lists the server's tools and keeps that list. Agents are offered
+only the tools the server marks read-only, and only tools on that list: a tool
+the server adds later isn't offered. Headers, such as an API key, are kept in a
+file readable only by you, and sent only to that server.
+
+An agent uses a server when its file names it (mcpServers: weather, or a tool
+such as mcp__weather__forecast) and it was added with jag agent add on this
+machine. jag agent log shows each call.
+```
+
+## jag chat
+
+```
+usage: jag chat          where the house chat lives, and what it holds
+       jag chat here     move the house chat to this machine
+
+The house chat is on the page at jaggery.local: one conversation the whole
+house shares, and memory the house can see, delete and clear. It lives on one
+machine, the name holder when first used. jag chat here copies the
+conversation, memory and saved chats from that machine to this one; the old
+machine then deletes its copy.
+
+The chat folder holds memory.md and the saved chats as plain files. Lend it to
+the house's agents with jag share add <folder> --name chat (read-only is
+recommended: a writable share lets an agent add to what every request
+includes).
 ```
 
 ## jag files

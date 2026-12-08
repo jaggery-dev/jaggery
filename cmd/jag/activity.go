@@ -62,10 +62,7 @@ func (r *recorder) record(req *http.Request, e activity.Entry) {
 	if r == nil {
 		return
 	}
-	e.App = activity.AppName(req.UserAgent())
-	if req.Header.Get("X-OpenWebUI-Chat-Id") != "" || req.Header.Get("X-OpenWebUI-User-Id") != "" {
-		e.App = "Open WebUI"
-	}
+	e.App = requestApp(req)
 	e.User = req.Header.Get("X-OpenWebUI-User-Name")
 	addr, _ := netip.ParseAddrPort(req.RemoteAddr)
 	go func() {
@@ -312,4 +309,12 @@ func trimTo(s string, n int) string {
 		return s[:n-1] + "…"
 	}
 	return strings.TrimSpace(s)
+}
+
+// requestApp names the app that sent a request, for the logs.
+func requestApp(req *http.Request) string {
+	if req.Header.Get("X-OpenWebUI-Chat-Id") != "" || req.Header.Get("X-OpenWebUI-User-Id") != "" {
+		return "Open WebUI"
+	}
+	return activity.AppName(req.UserAgent())
 }

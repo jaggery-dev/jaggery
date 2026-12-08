@@ -218,6 +218,8 @@ func TestAgentCanCallTools(t *testing.T) {
 		{chatModel{Hosted: "fake"}, true},
 		{chatModel{Tools: true, Context: 8192}, true},
 		{chatModel{Tools: true, Context: 4096}, false},
+		{chatModel{Tools: true, Context: 4096, guessed: true}, true},
+		{chatModel{Tools: false, Context: 4096, guessed: true}, false},
 		{chatModel{Tools: false, Context: 32768}, false},
 	} {
 		if got := agentCanCallTools(c.m); got != c.want {

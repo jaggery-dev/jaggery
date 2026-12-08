@@ -202,6 +202,13 @@ func ParseAgent(path string, data []byte) (Agent, error) {
 			return Agent{}, fileErr(path, err)
 		}
 		a.Tools = a.mapTools(names)
+		// Claude Code's agents name their parent's servers' tools without
+		// listing the servers: a tool's server counts as asked for.
+		for _, t := range a.Tools {
+			if server, ok := ToolServer(t); ok {
+				a.addServer(server)
+			}
+		}
 	}
 	if n := root.vals["disallowedTools"]; n != nil {
 		names, err := n.names()
@@ -260,11 +267,14 @@ func (a *Agent) readServers(n *node) error {
 			}
 		}
 	}
+	// A server written out in the file is used by its name only: the one a
+	// person added under that name with jag mcp add, if there is one.
 	for _, s := range a.Inline {
+		a.addServer(s.Name)
 		if s.URL != "" {
-			a.Notes = append(a.Notes, fmt.Sprintf("server %q (%s) is written out in the file and is not used: Jaggery uses only MCP servers a person adds at a terminal, which a later version brings.", s.Name, s.URL))
+			a.Notes = append(a.Notes, fmt.Sprintf("server %q is written out in the file; Jaggery uses only the server a person adds under that name: %s", s.Name, s.AddCommand()))
 		} else {
-			a.Notes = append(a.Notes, fmt.Sprintf("server %q is a local program, which Jaggery doesn't run; it is not used.", s.Name))
+			a.Notes = append(a.Notes, fmt.Sprintf("server %q is a local program, which Jaggery doesn't run: run it behind an HTTP bridge and add that with jag mcp add %s <url>", s.Name, s.Name))
 		}
 	}
 	return nil
@@ -308,6 +318,29 @@ func (a *Agent) mapTools(names []string) []string {
 	}
 	return out
 }
+
+func (a *Agent) addServer(name string) {
+	for _, s := range a.Servers {
+		if s == name {
+			return
+		}
+	}
+	a.Servers = append(a.Servers, name)
+}
+
+// ToolServer is the server a tool name such as mcp__weather__forecast, or
+// mcp__weather for all of its tools, belongs to.
+func ToolServer(tool string) (string, bool) {
+	rest, ok := strings.CutPrefix(tool, "mcp__")
+	if !ok {
+		return "", false
+	}
+	server, _, _ := strings.Cut(rest, "__")
+	return server, server != ""
+}
+
+// ServerTool is the name an agent's model sees for a server's tool.
+func ServerTool(server, tool string) string { return "mcp__" + server + "__" + tool }
 
 func isHouseTool(name string) bool {
 	for _, t := range HouseTools {

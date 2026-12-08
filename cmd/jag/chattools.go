@@ -130,15 +130,24 @@ func (m mcpToolSession) Call(ctx context.Context, name, args string) string {
 	if !m.allowed[name] {
 		return fmt.Sprintf("%s can't use %s: it only reads the shared folders, with the tools it was offered.", m.who, name)
 	}
+	text, _ := callMCPTool(ctx, m.s, name, args)
+	return text
+}
+
+// callMCPTool runs a tool and returns what the model reads back: the text,
+// or a note for content a chat model can't take (images, other files).
+// Errors come back as text too, so the model can say what went wrong;
+// failed says there was one.
+func callMCPTool(ctx context.Context, s *mcp.ClientSession, name, args string) (text string, failed bool) {
 	var in map[string]any
 	if strings.TrimSpace(args) != "" {
 		if err := json.Unmarshal([]byte(args), &in); err != nil {
-			return "The tool's arguments weren't valid JSON: " + err.Error()
+			return "The tool's arguments weren't valid JSON: " + err.Error(), true
 		}
 	}
-	res, err := m.s.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: in})
+	res, err := s.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: in})
 	if err != nil {
-		return "The tool failed: " + err.Error()
+		return "The tool failed: " + err.Error(), true
 	}
 	var b strings.Builder
 	for _, c := range res.Content {
@@ -159,9 +168,9 @@ func (m mcpToolSession) Call(ctx context.Context, name, args string) string {
 		b.WriteString("\n")
 	}
 	if res.IsError {
-		return "The tool reported an error: " + b.String()
+		return "The tool reported an error: " + b.String(), true
 	}
-	return b.String()
+	return b.String(), false
 }
 
 // lookedAt is how a tool call is shown to people: "read_file recipes/pasta.md".

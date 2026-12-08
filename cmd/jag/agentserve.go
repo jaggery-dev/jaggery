@@ -150,6 +150,9 @@ func serveAgentHere(w http.ResponseWriter, r *http.Request, rec agents.Record, b
 	var tools *agentTools
 	if callsTools {
 		tools = openAgentTools(r, cur, m, prompt.Fetched)
+		if tools != nil {
+			tools.app = requestApp(r)
+		}
 	}
 	text := prompt.Text
 	if n := tools.note(agentShareNames(snap)); n != "" {

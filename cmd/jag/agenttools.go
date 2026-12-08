@@ -8,17 +8,23 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jaggery-dev/jaggery/internal/activity"
 	"github.com/jaggery-dev/jaggery/internal/agents"
 	"github.com/jaggery-dev/jaggery/internal/chat"
 	"github.com/jaggery-dev/jaggery/internal/house"
+	"github.com/jaggery-dev/jaggery/internal/identity"
+	"github.com/jaggery-dev/jaggery/internal/mcpservers"
+	"github.com/jaggery-dev/jaggery/internal/version"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // agentRatio is how many characters make a token, for fitting an agent's
@@ -34,18 +40,34 @@ var agentShareTools func(client string, only []string) chatToolbox
 // context and whether it can call tools. ok is false for a model the house
 // doesn't have, or a hosted model this machine may not use.
 func agentModelInfo(snap house.Snapshot, model string) (chatModel, bool) {
-	for _, m := range chatModels(approvedOnly(snap.All(), approvalList), chatProviders(), map[string]int{}) {
+	agentContexts.mu.Lock()
+	list := chatModels(approvedOnly(snap.All(), approvalList), chatProviders(), agentContexts.known)
+	agentContexts.mu.Unlock()
+	for _, m := range list {
 		if m.ID == model {
+			if m.guessed && m.Hosted == "" {
+				// Not loaded, and never seen loaded: plan for the smallest
+				// context tools are offered at, rather than go without them.
+				m.Context = minToolContext
+			}
 			return m, true
 		}
 	}
 	return chatModel{}, false
 }
 
+// agentContexts remembers the contexts runtimes reported, for a model that
+// has since been unloaded.
+var agentContexts = struct {
+	mu    sync.Mutex
+	known map[string]int
+}{known: map[string]int{}}
+
 // agentCanCallTools: a hosted model can, and a house model that the runtime
-// says calls tools, with room for them (as for the house chat).
+// says calls tools, with room for them (as for the house chat). A model
+// whose context isn't known yet, because it isn't loaded, gets them.
 func agentCanCallTools(m chatModel) bool {
-	return m.Hosted != "" || canCallTools(m)
+	return m.Hosted != "" || m.guessed && m.Tools || canCallTools(m)
 }
 
 // agentTools are what one request may use: the share tools (house models
@@ -56,7 +78,19 @@ type agentTools struct {
 	offer   []chat.Tool
 	cur     agents.Current
 	looked  []string
+	app     string // for jag agent log
+
+	// MCP servers added with jag mcp add: the tools offered, by the name the
+	// model sees, and the sessions opened on first use.
+	dir         string
+	servers     map[string]mcpservers.Server
+	serverTools map[string][2]string // mcp__weather__forecast: weather, forecast
+	conns       map[string]*mcp.ClientSession
 }
+
+// agentCalls logs agents' calls to MCP servers (jag agent log). Set when jag
+// up starts; nil logs nothing.
+var agentCalls *mcpservers.Log
 
 // openAgentTools opens what the agent may use with model m. It returns nil
 // when there is nothing to offer, and the request goes to the model as it is.
@@ -72,16 +106,78 @@ func openAgentTools(r *http.Request, cur agents.Current, m chatModel, fetched []
 			t.session, t.offer = session, tools
 		}
 	}
+	t.addServerTools(cur)
 	if len(fetched) > 0 {
 		t.offer = append(t.offer, chat.UseSkillTool)
 	}
 	if len(t.offer) == 0 {
-		if t.session != nil {
-			t.session.Close()
-		}
+		t.close()
 		return nil
 	}
 	return t
+}
+
+// addServerTools offers the tools of the MCP servers added on this machine
+// that the agent may use, as they were kept when each server was added.
+func (t *agentTools) addServerTools(cur agents.Current) {
+	dir, err := identity.StateDir()
+	if err != nil {
+		return
+	}
+	list, _ := mcpservers.Load(dir)
+	if len(list) == 0 {
+		return
+	}
+	t.dir = dir
+	t.servers = map[string]mcpservers.Server{}
+	t.serverTools = map[string][2]string{}
+	offered := map[string][]string{}
+	for _, s := range list {
+		t.servers[s.Name] = s
+		for _, tool := range s.Offered() {
+			if mcpservers.Usable(s.Name, tool.Name) {
+				offered[s.Name] = append(offered[s.Name], tool.Name)
+			}
+		}
+	}
+	for _, full := range cur.ServerTools(offered) {
+		server, _ := agents.ToolServer(full)
+		name := strings.TrimPrefix(full, "mcp__"+server+"__")
+		tool, _ := t.servers[server].Tool(name)
+		t.serverTools[full] = [2]string{server, name}
+		t.offer = append(t.offer, chat.Tool{Type: "function", Function: chat.ToolFunction{Name: full, Description: tool.Description, Parameters: toolParameters(tool.Schema)}})
+	}
+}
+
+// callServer runs one of a server's tools, opening the server on first use,
+// and logs the call (not its arguments or result).
+func (t *agentTools) callServer(r *http.Request, server, tool, args string) string {
+	start := time.Now()
+	text, failed := t.callServerTool(r, server, tool, args)
+	if agentCalls != nil {
+		_ = agentCalls.Append(mcpservers.Call{At: start.UTC(), Agent: t.cur.Record.Name, App: t.app, Server: server, Tool: tool,
+			Sent: len(args), Got: len(text), MS: time.Since(start).Milliseconds(), Failed: failed})
+	}
+	return text
+}
+
+func (t *agentTools) callServerTool(r *http.Request, server, tool, args string) (string, bool) {
+	session := t.conns[server]
+	if session == nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		s, err := mcpservers.Connect(ctx, t.dir, t.servers[server], agentPrefix+t.cur.Record.Name, version.Version)
+		cancel()
+		if err != nil {
+			return fmt.Sprintf("The server %s can't be reached: %v", server, err), true
+		}
+		if t.conns == nil {
+			t.conns = map[string]*mcp.ClientSession{}
+		}
+		t.conns[server], session = s, s
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
+	defer cancel()
+	return callMCPTool(ctx, session, tool, args)
 }
 
 // note follows the agent's instructions when it has the shares' tools: what
@@ -110,6 +206,9 @@ func (t *agentTools) close() {
 	if t.session != nil {
 		t.session.Close()
 	}
+	for _, c := range t.conns {
+		_ = c.Close()
+	}
 }
 
 // run answers one call: use_skill here, the rest through the shares' tools.
@@ -129,7 +228,10 @@ func (t *agentTools) run(r *http.Request, call chat.ToolCall) string {
 		}
 		return fmt.Sprintf("There is no skill called %q. The skills are: %v.", in.Name, names)
 	}
-	if t.session == nil {
+	if st, ok := t.serverTools[call.Function.Name]; ok {
+		return t.callServer(r, st[0], st[1], call.Function.Arguments)
+	}
+	if t.session == nil || strings.HasPrefix(call.Function.Name, "mcp__") {
 		return fmt.Sprintf("%s isn't offered to this agent.", call.Function.Name)
 	}
 	return t.session.Call(r.Context(), call.Function.Name, call.Function.Arguments)
