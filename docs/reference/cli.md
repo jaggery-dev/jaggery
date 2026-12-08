@@ -24,6 +24,7 @@ usage:
   jag outbound [day]  what left the house for hosted models (jag outbound show <id>)
   jag apps            the apps on the page; add your own (jag apps add <name> --port <port>)
   jag share           folders this machine lends to models and agents (jag share add <folder>)
+  jag agent           ready-made agents apps use on ai.local (jag agent add <path>)
   jag files [log]     what models and agents read and changed in shares (jag files restore)
   jag version         show this build's version
   jag licences        the licences of Jaggery and the software built into it
@@ -218,6 +219,25 @@ NAS itself.
 
 Models and agents reach every share in the house through the MCP server at
 http://ai.local/mcp (streamable HTTP), on any machine.
+```
+
+## jag agent
+
+```
+usage: jag agent                  agents on ai.local, house-wide
+       jag agent add <path>       offer the agents in a file or folder on this machine
+       jag agent remove <name>    stop offering an agent (its files are untouched)
+
+An agent is a model with instructions and skills, written as a Claude Code
+agent file (agents/<name>.md) with Agent Skills folders
+(skills/<name>/SKILL.md). The path is one agent file, a folder holding agents/
+and skills/ (a Claude Code plugin), or a folder holding .claude/.
+
+Apps use an agent as the model agent/<name> on http://ai.local/v1, from any
+machine in the house. Its files are read for every request, so edits apply at
+once. Tools and MCP servers named in an agent's file are not used yet.
+
+Agents are added and removed only on the machine that holds their files.
 ```
 
 ## jag files

@@ -60,6 +60,7 @@ usage:
   jag outbound [day]  what left the house for hosted models (jag outbound show <id>)
   jag apps            the apps on the page; add your own (jag apps add <name> --port <port>)
   jag share           folders this machine lends to models and agents (jag share add <folder>)
+  jag agent           ready-made agents apps use on ai.local (jag agent add <path>)
   jag files [log]     what models and agents read and changed in shares (jag files restore)
   jag version         show this build's version
   jag licences        the licences of Jaggery and the software built into it
@@ -147,6 +148,8 @@ func run(cmd string, args []string) error {
 		err = appsCmd(args)
 	case "share", "shares":
 		err = share(args)
+	case "agent", "agents":
+		err = agentCmd(args)
 	case "files":
 		err = files(args)
 	case "version", "--version":
@@ -1318,6 +1321,7 @@ func serveSecureAPI(id *identity.Identity, store *home.Store, port int) (*http.S
 		}
 	}
 	mux.HandleFunc("POST /v1/infer", func(w http.ResponseWriter, r *http.Request) { infer(w, r, apiChat) })
+	mux.HandleFunc("POST /v1/agent", agentPeerHandler(chatServerFor(id, store)))
 	mux.HandleFunc("POST /v1/infer/{api...}", func(w http.ResponseWriter, r *http.Request) {
 		api, ok := apiByName(r.PathValue("api"))
 		if !ok {

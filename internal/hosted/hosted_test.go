@@ -39,6 +39,7 @@ func TestLoad(t *testing.T) {
 		"no models":    strings.Replace(goodProvider, `["claude-haiku-4-5"]`, `[]`, 1),
 		"no price":     strings.Replace(goodProvider, `"input_per_mtok":1`, `"input_per_mtok":0`, 1),
 		"slash name":   strings.Replace(goodProvider, `"anthropic"`, `"a/b"`, 1),
+		"named agent":  strings.Replace(goodProvider, `"anthropic"`, `"agent"`, 1),
 		"listed twice": goodProvider + `,` + goodProvider,
 	} {
 		writeConfig(t, dir, `{"providers":[`+bad+`]}`)

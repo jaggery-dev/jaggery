@@ -13,6 +13,7 @@ Commands that only show something take `--json`, for scripts and agents. Without
 | `jag activity [day] --json` | `day` and `entries`, the house's AI requests |
 | `jag outbound [day] --json` | `day`, `entries` (what left the house for hosted models) and `spending` per provider |
 | `jag outbound show <id> --json` | the payload sent and the reply |
+| `jag agent --json` | `agents`: name, machine, description, model, online; for this machine's own, `path`, `file`, `problem` (why it can't be used now) and `asks_for_more` |
 | `jag share --json` | `shares`: name, machine, writable, online; `path` only for this machine's own shares |
 | `jag files log [day] --json` | `day` and `entries`, the calls on shares |
 | `jag files versions <share> <path> --json` | `versions`: each old copy's name, time and size |

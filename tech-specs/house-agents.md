@@ -1,6 +1,6 @@
 # Jaggery: ready-made agents for the house (track M)
 
-**Status: proposed 2026-12-08.** Each decision below has a proposed answer. Slices become issues once it is agreed.
+**Status: proposed 2026-12-08, with the proposed answer to each decision below; M1 built, M2 being built.** Each step is one pull request that leaves `beta` working ([working in small steps](../docs/development/README.md#working-in-small-steps)).
 
 **Goal:** a person puts together a model, instructions, skills and tools into one named agent, at a terminal. Every app in the house can then use it as if it were a model on `ai.local`. The files are the ones Claude Code already uses (subagent files and Agent Skills folders), so agents and skills written for it, or shared on the internet, work in the house with little or no change.
 
@@ -119,7 +119,7 @@ The file says what the agent is; a person decides what it can reach.
 
 ## State
 
-Two new state files, each through `internal/compat` with a schema version, on the machine that holds them:
+Two new files in the state directory, on the machine that holds them. Older builds don't read them, so adding them needs no migration; a later change to their format goes through `internal/compat` like any state file:
 - `agents.json`: per agent, the path, the name, when it was added, and the servers and tools recorded then.
 - `mcp.json`: per server, the URL, the header file, the tool list kept at add time and which tools are allowed.
 
@@ -140,8 +140,8 @@ The inventory gains an optional `agents` list (name, description, model), which 
 | Slice | What | Done when |
 |---|---|---|
 | **M1** | `internal/agents`: the front matter reader, agent files, `SKILL.md` folders, plugin and `.claude` folder layouts, tool name mapping. | Table tests with real Claude Code agent and plugin files: fields read, fields listed as not used, lines refused with their number. |
-| **M2** | `jag agent add`, `list`, `remove`; `agents.json` through `internal/compat`; agents in the inventory and in `/v1/models`; routing `agent/<name>` to its machine. | In the test house, an agent added on one machine is listed by every machine and reached from any of them; refused with the machine's name when it is away. |
-| **M3** | Serving a request: instructions, skills and share tools, the tool rounds (through this machine's own `/mcp`), fitting, streaming the answer, the activity log. | The `kitchen` done-when without MCP, using the fake runtime from Q2 ([#9](https://github.com/jaggery-dev/jaggery/issues/9)): a skill followed, a recipe read and quoted, the read in `jag files log`. |
+| **M2** | `jag agent add`, `list`, `remove`; `agents.json`; agents in the inventory and in `/v1/models`; `agent/<name>` reached from any machine and served with its model, instructions and skills, no tools yet. Split from M3 so the first step is something a person can use. | An app sends `agent/kitchen` to any machine and the answer follows the `meal-plan` skill; an edit to the file applies to the next request; refused with the machine's name when it is away. |
+| **M3** | Tools: the shares' read-only tools and `use_skill`, the tool rounds (through this machine's own `/mcp`), `tools` and `disallowedTools` applied, fitting. | The `kitchen` done-when without MCP, using the fake runtime from Q2 ([#9](https://github.com/jaggery-dev/jaggery/issues/9)): a skill followed, a recipe read and quoted, the read in `jag files log`. |
 | **M4** | `jag mcp add`, `list`, `allow`, `refresh`, `remove`; `mcp.json`; the header file; MCP tools in agents; `jag agent log`. | A fake MCP server in the test house: a read-only tool is called; a write tool isn't offered until allowed; a tool added by the server later isn't offered until refreshed. |
 | **M5** | Agents on the page: listed with what each can reach, the model it uses, and its warnings. | The page on a phone shows `kitchen`, its skills, its servers and tools, and "asks for more" after the file is edited to ask for a new server. |
 | **M6** | Fitting refused with sizes, once the inventory reports each model's loaded context (H1). | A request too long for an 8k model is refused with the sizes and the context. |

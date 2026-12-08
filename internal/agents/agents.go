@@ -37,8 +37,8 @@ type Agent struct {
 	Model        string
 	Instructions string
 	Skills       []string
-	// Servers are the MCP servers named in the file, to be added with
-	// jag mcp add. Inline are servers written out in full, which are not
+	// Servers are the MCP servers named in the file, which a person adds
+	// at a terminal. Inline are servers written out in full, which are not
 	// used: a person adds each at a terminal.
 	Servers []string
 	Inline  []InlineServer
@@ -262,9 +262,9 @@ func (a *Agent) readServers(n *node) error {
 	}
 	for _, s := range a.Inline {
 		if s.URL != "" {
-			a.Notes = append(a.Notes, fmt.Sprintf("server %q is written out in the file and is not used. To use it, add it at a terminal: %s, then list it by name in mcpServers.", s.Name, s.AddCommand()))
+			a.Notes = append(a.Notes, fmt.Sprintf("server %q (%s) is written out in the file and is not used: Jaggery uses only MCP servers a person adds at a terminal, which a later version brings.", s.Name, s.URL))
 		} else {
-			a.Notes = append(a.Notes, fmt.Sprintf("server %q is a local program, which Jaggery doesn't run. Run it behind an HTTP bridge and add that with jag mcp add.", s.Name))
+			a.Notes = append(a.Notes, fmt.Sprintf("server %q is a local program, which Jaggery doesn't run; it is not used.", s.Name))
 		}
 	}
 	return nil

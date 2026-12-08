@@ -40,7 +40,7 @@ In the same directory:
 
 | Field | Required | Meaning |
 |---|---|---|
-| `name` | yes | Prefixes its models: `example/small-model`. No spaces or slashes. |
+| `name` | yes | Prefixes its models: `example/small-model`. No spaces or slashes, and not `agent`, which is kept for [agents](house-agents.md). |
 | `base_url` | yes | `https://…`, or `http://127.0.0.1…` for a provider's proxy on this machine. |
 | `key_file` | yes | Relative to the state directory; must be readable by its owner only. |
 | `models` | yes | The only models the house may use here. |

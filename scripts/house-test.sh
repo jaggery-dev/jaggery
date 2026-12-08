@@ -318,6 +318,22 @@ echo "ok: a1 wrote a file into a$last's share"
 on "$last" "$JAG" files log | grep -q "write docs:from-a1.txt.*via a1" || fail "a$last's log doesn't show the write via a1"
 echo "ok: a$last's access log shows the write via a1"
 
+# ---- Scenario 3b: an agent on one machine, used from another (house agents
+# M2). There is no model runtime in the test house, so the answer is the
+# agent's machine saying its model is missing: only a$last knows which model
+# the agent uses, so that answer shows the request reached it.
+mkdir -p "$WORK/kitchen/agents"
+printf -- '---\nname: kitchen\ndescription: Plans meals.\nmodel: house-test-model\n---\nHelp.\n' >"$WORK/kitchen/agents/kitchen.md"
+on "$last" "$JAG" agent add "$WORK/kitchen" >/dev/null || fail "jag agent add failed on a$last"
+a1_lists_agent() { curl -sf -m 3 "http://$(addr 1):7373/v1/models" | jq -e '.data[] | select(.id == "agent/kitchen")' >/dev/null; }
+wait_for 60 "a1 lists a$last's agent in /v1/models" a1_lists_agent
+answer=$(curl -s -m 10 "http://$(addr 1):7373/v1/chat/completions" -H 'Content-Type: application/json' \
+	-d '{"model":"agent/kitchen","messages":[{"role":"user","content":"hi"}]}')
+echo "$answer" | grep -q 'no machine in the house has model \\"house-test-model\\"' ||
+	fail "agent/kitchen through a1 didn't reach a$last: $answer"
+echo "ok: a1 passed a request for agent/kitchen to a$last over mTLS"
+on "$last" "$JAG" agent remove kitchen >/dev/null
+
 # ---- Scenario 4: a machine beyond the local network (a cloud GPU box over a
 # VPN, say). It is routed to the house but hears no mDNS, so it joins with a
 # code sent to a1's address.

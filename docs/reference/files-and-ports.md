@@ -24,6 +24,7 @@ AI runtimes the agent looks for on its own machine: Ollama 11434, LM Studio 1234
 | `models.json`, `approvals.json` | Models seen, and the house-wide approvals | No: `jag models approve` |
 | `tools.json` | Apps seen on the network, for the page's alerts | No |
 | `shares.json` | Folders this machine lends | No: `jag share` |
+| `agents.json` | Agents added on this machine, and what each file asked for when added | No: `jag agent` |
 | `apps.json` | Apps and links added to the page from this machine, and the names given to its apps | No: `jag apps` |
 | `files/` | Shared-folder access log, a file per day (30 days) | No: `jag files log` |
 | `activity/` | Model requests, a file per day (30 days) | No: `jag activity` |

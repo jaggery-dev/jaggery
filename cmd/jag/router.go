@@ -28,14 +28,15 @@ import (
 // reaches whichever machine in the house can serve the model. Open to the LAN
 // by design, like the README says.
 func registerRouter(mux *http.ServeMux, id *identity.Identity, store *home.Store) {
-	speeds := router.NewSpeedBook()
+	speeds := houseSpeeds
+	chat := chatServerFor(id, store)
 
 	mux.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
 		snap := loadHouse()
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"object": "list",
-			"data":   append(router.MergedModels(approvedOnly(snap.All(), approvalList)), hostedModels()...),
+			"data":   append(append(router.MergedModels(approvedOnly(snap.All(), approvalList)), hostedModels()...), agentModels(snap)...),
 		})
 	})
 
@@ -46,24 +47,11 @@ func registerRouter(mux *http.ServeMux, id *identity.Identity, store *home.Store
 		}
 		model := apiChat.model(body)
 		entry := activity.Entry{At: time.Now().UTC(), Model: model, Stream: apiChat.streamed(body), ToolsOffered: toolsOffered(body)}
-
-		// "<provider>/<model>" goes out of the house, through the gate.
-		providers := hostedConfig()
-		if members, ok := providers.Group(model); ok {
-			serveGroup(w, r, model, members, body, entry)
+		if name, ok := strings.CutPrefix(model, agentPrefix); ok {
+			serveAgentRequest(w, r, name, body, entry, chat, id, store)
 			return
 		}
-		if p, bare, ok := providers.Find(model); ok {
-			serveHosted(w, r, p, bare, body, entry)
-			return
-		}
-		if p, ok := providers.Named(model); ok {
-			writeAPIError(w, http.StatusForbidden, fmt.Sprintf("%s is not one of the models allowed at %s (%s)", model, p.Name, strings.Join(p.Models, ", ")))
-			entry.Status = http.StatusForbidden
-			activityRec.record(r, entry)
-			return
-		}
-		routeModel(w, r, apiChat, body, entry, speeds, id, store)
+		chat(w, r, body, entry)
 	})
 
 	mux.HandleFunc("POST /v1/embeddings", func(w http.ResponseWriter, r *http.Request) {
@@ -93,6 +81,35 @@ func registerRouter(mux *http.ServeMux, id *identity.Identity, store *home.Store
 		}
 		routeModel(w, r, api, body, entry, speeds, id, store)
 	})
+}
+
+// houseSpeeds are the speeds this machine has measured, shared by every
+// route that picks a machine for a model.
+var houseSpeeds = router.NewSpeedBook()
+
+// chatServerFor serves a chat request for a model: a hosted group, a hosted
+// model ("<provider>/<model>" goes out of the house, through the gate), or
+// a model in the house.
+func chatServerFor(id *identity.Identity, store *home.Store) chatServer {
+	return func(w http.ResponseWriter, r *http.Request, body []byte, entry activity.Entry) {
+		model := entry.Model
+		providers := hostedConfig()
+		if members, ok := providers.Group(model); ok {
+			serveGroup(w, r, model, members, body, entry)
+			return
+		}
+		if p, bare, ok := providers.Find(model); ok {
+			serveHosted(w, r, p, bare, body, entry)
+			return
+		}
+		if p, ok := providers.Named(model); ok {
+			writeAPIError(w, http.StatusForbidden, fmt.Sprintf("%s is not one of the models allowed at %s (%s)", model, p.Name, strings.Join(p.Models, ", ")))
+			entry.Status = http.StatusForbidden
+			activityRec.record(r, entry)
+			return
+		}
+		routeModel(w, r, apiChat, body, entry, houseSpeeds, id, store)
+	}
 }
 
 // readModelRequest reads a model request's body; false when it has already

@@ -65,7 +65,7 @@ func TestParseAgentFromClaudeCode(t *testing.T) {
 		"maxTurns 12",
 		`tool "Bash(git:*)"`,
 		`tool "WebFetch"`,
-		"jag mcp add notes http://nas.local:9000/mcp",
+		`server "notes" (http://nas.local:9000/mcp) is written out`,
 		`server "git" is a local program`,
 	} {
 		if !strings.Contains(notes, want) {

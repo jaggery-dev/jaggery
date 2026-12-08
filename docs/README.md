@@ -16,6 +16,7 @@ One task per page.
 - [Use `ai.local` from an app](how-to/use-ai-local.md)
 - [Approve the models the house may use](how-to/approve-models.md)
 - [Lend a folder to models and agents](how-to/share-folders.md)
+- [Give the house a ready-made agent](how-to/house-agents.md)
 - [Put your own apps and links on the page](how-to/add-apps.md)
 - [Add a hosted model provider](how-to/hosted-models.md)
 - [Join a machine on another network](how-to/join-from-another-network.md) (a VPN, a cloud machine, another subnet)
