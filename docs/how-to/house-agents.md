@@ -68,14 +68,17 @@ An MCP server gives an agent tools of its own: the weather, a calendar, a home's
 jag mcp add weather https://mcp.example.com/weather --header 'Authorization: Bearer <key>'
 jag mcp add home http://homeassistant.local:8123/mcp
 jag mcp                    # the servers, their tools, and the agents that name them
+jag mcp allow home set_light       # offer a tool that may change things
+jag mcp disallow home set_light    # stop offering it
+jag mcp refresh weather    # show how the server's tools changed, and keep the new list
 jag mcp remove weather
 ```
 
 An agent uses a server when its file names it, in `mcpServers` or with a tool such as `mcp__weather__forecast`, and it was added with `jag agent add`. To the model a server's tool is `mcp__weather__forecast`. In `tools`, `mcp__weather` stands for all of the server's tools.
 
 - **Over HTTP only.** Jaggery doesn't run programs, so a server Claude Code starts as a local command (`npx ...`) isn't used. Run it behind an HTTP bridge and add that. A server written out in an agent's file or a plugin's `.mcp.json` isn't used either: `jag agent add` prints the `jag mcp add` command for it.
-- **Read-only.** Agents are offered only the tools the server marks read-only. `jag mcp add` lists the others as "may change things".
-- **The tool list is kept when the server is added.** A tool the server adds later isn't offered.
+- **Read-only unless you allow more.** Agents are offered the tools the server marks read-only. `jag mcp add` lists the others as "may change things"; `jag mcp allow` offers one of them. Anyone on the home network can then ask an agent that names the server to use it, and whether its changes can be undone is up to the server. `jag mcp disallow` takes it back.
+- **The tool list is kept when the server is added.** A tool the server adds later isn't offered until you run `jag mcp refresh`, which shows what changed: new tools, tools gone, tools no longer read-only (no longer offered unless you allowed them) and changed descriptions. A tool you allowed and the server dropped must be allowed again if it comes back.
 - **Headers are kept in a file readable only by you,** and sent only to that server. They're never shown again. Headers aren't sent over plain `http://` to a server outside the house.
 - **A server outside the house sees what the model sends to its tools,** which can include what the app asked. `jag mcp add` says so.
 - **Agents on hosted models can use servers too,** because a person picked both for the agent.

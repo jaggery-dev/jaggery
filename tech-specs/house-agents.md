@@ -1,6 +1,6 @@
 # Jaggery: ready-made agents for the house (track M)
 
-**Status: proposed 2026-12-08, with the proposed answer to each decision below; M1 to M3 built; M4 being built in two steps.** Each step is one pull request that leaves `beta` working ([working in small steps](../docs/development/README.md#working-in-small-steps)).
+**Status: proposed 2026-12-08, with the proposed answer to each decision below; M1 to M4 built.** Each step is one pull request that leaves `beta` working ([working in small steps](../docs/development/README.md#working-in-small-steps)).
 
 **Goal:** a person puts together a model, instructions, skills and tools into one named agent, at a terminal. Every app in the house can then use it as if it were a model on `ai.local`. The files are the ones Claude Code already uses (subagent files and Agent Skills folders), so agents and skills written for it, or shared on the internet, work in the house with little or no change.
 

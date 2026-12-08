@@ -16,7 +16,7 @@ Commands that only show something take `--json`, for scripts and agents. Without
 | `jag outbound show <id> --json` | the payload sent and the reply |
 | `jag agent --json` | `agents`: name, machine, description, model, online; for this machine's own, `path`, `file`, `problem` (why it can't be used now) and `asks_for_more` |
 | `jag agent log [day] --json` | `day` and `calls`: each agent's call to an MCP server, with `agent`, `app`, `server`, `tool`, `sent_bytes`, `got_bytes`, `duration_ms` and `failed` |
-| `jag mcp --json` | `servers`: name, url, the tools `offered` to agents and those `not_offered`, whether it has `headers`, the `agents` that name it, and `added_at` |
+| `jag mcp --json` | `servers`: name, url, the tools `offered` to agents (of those, `allowed` lists the ones a person allowed though they may change things) and those `not_offered`, whether it has `headers`, the `agents` that name it, and `added_at` |
 | `jag share --json` | `shares`: name, machine, writable, online; `path` only for this machine's own shares |
 | `jag files log [day] --json` | `day` and `entries`, the calls on shares |
 | `jag files versions <share> <path> --json` | `versions`: each old copy's name, time and size |

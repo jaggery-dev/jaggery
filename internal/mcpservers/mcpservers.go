@@ -8,6 +8,7 @@
 package mcpservers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -41,20 +42,100 @@ type Server struct {
 	URL  string `json:"url"`
 	// HeaderFile holds the headers sent with every request, in the state
 	// directory; empty when there are none.
-	HeaderFile string    `json:"header_file,omitempty"`
-	Tools      []Tool    `json:"tools"`
-	AddedAt    time.Time `json:"added_at"`
+	HeaderFile string `json:"header_file,omitempty"`
+	Tools      []Tool `json:"tools"`
+	// Allowed are tools that may change things, allowed by a person with
+	// jag mcp allow.
+	Allowed []string  `json:"allowed,omitempty"`
+	AddedAt time.Time `json:"added_at"`
 }
 
-// Offered are the tools agents may be offered: the read-only ones.
+// Offered are the tools agents may be offered: the read-only ones, and
+// those a person allowed.
 func (s Server) Offered() []Tool {
 	var out []Tool
 	for _, t := range s.Tools {
-		if t.ReadOnly {
+		if t.ReadOnly || s.IsAllowed(t.Name) {
 			out = append(out, t)
 		}
 	}
 	return out
+}
+
+// IsAllowed says whether a person allowed the tool with jag mcp allow.
+func (s Server) IsAllowed(tool string) bool {
+	for _, a := range s.Allowed {
+		if a == tool {
+			return true
+		}
+	}
+	return false
+}
+
+// Change is how a server's tool list differs from the one kept.
+type Change struct {
+	Added, Removed []string
+	// NowChanges are tools no longer marked read-only; NowReadOnly the
+	// reverse. Described are tools whose description or inputs changed.
+	NowChanges, NowReadOnly, Described []string
+}
+
+// Empty says nothing changed.
+func (c Change) Empty() bool {
+	return len(c.Added)+len(c.Removed)+len(c.NowChanges)+len(c.NowReadOnly)+len(c.Described) == 0
+}
+
+// Compare is how fresh, a server's tools now, differs from the kept list.
+func (s Server) Compare(fresh []Tool) Change {
+	var c Change
+	for _, t := range fresh {
+		old, ok := s.Tool(t.Name)
+		switch {
+		case !ok:
+			c.Added = append(c.Added, t.Name)
+		case old.ReadOnly && !t.ReadOnly:
+			c.NowChanges = append(c.NowChanges, t.Name)
+		case !old.ReadOnly && t.ReadOnly:
+			c.NowReadOnly = append(c.NowReadOnly, t.Name)
+		case old.Description != t.Description || !sameJSON(old.Schema, t.Schema):
+			c.Described = append(c.Described, t.Name)
+		}
+	}
+	for _, t := range s.Tools {
+		found := false
+		for _, f := range fresh {
+			found = found || f.Name == t.Name
+		}
+		if !found {
+			c.Removed = append(c.Removed, t.Name)
+		}
+	}
+	return c
+}
+
+// sameJSON compares two schemas, ignoring layout: mcp.json keeps them
+// indented.
+func sameJSON(a, b json.RawMessage) bool {
+	var ca, cb bytes.Buffer
+	if json.Compact(&ca, a) != nil || json.Compact(&cb, b) != nil {
+		return bytes.Equal(a, b)
+	}
+	return bytes.Equal(ca.Bytes(), cb.Bytes())
+}
+
+// Refreshed is s with fresh as its kept list. Allowed tools the server no
+// longer has are dropped, so a later tool of the same name isn't allowed
+// without a person asking again.
+func (s Server) Refreshed(fresh []Tool) Server {
+	s.Tools = fresh
+	var allowed []string
+	for _, a := range s.Allowed {
+		if _, ok := s.Tool(a); ok {
+			allowed = append(allowed, a)
+		}
+	}
+	s.Allowed = allowed
+	return s
 }
 
 // Tool is one of the server's kept tools, by name.
@@ -310,6 +391,20 @@ func ListTools(ctx context.Context, endpoint string, headers []string, version s
 		}
 		h.Add(name, value)
 	}
+	return listTools(ctx, endpoint, h, version)
+}
+
+// ListAgain lists an added server's tools as they are now, with its kept
+// headers.
+func ListAgain(ctx context.Context, dir string, s Server, version string) ([]Tool, error) {
+	h, err := Headers(dir, s)
+	if err != nil {
+		return nil, err
+	}
+	return listTools(ctx, s.URL, h, version)
+}
+
+func listTools(ctx context.Context, endpoint string, h http.Header, version string) ([]Tool, error) {
 	session, err := connect(ctx, endpoint, h, "jag mcp", version)
 	if err != nil {
 		return nil, err

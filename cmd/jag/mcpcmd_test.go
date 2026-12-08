@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -29,6 +30,8 @@ type weatherServer struct {
 	towns []string
 	auth  []string
 	lit   bool
+	// alerts: the server has added a tool since it was added.
+	alerts bool
 }
 
 func startWeather(t *testing.T) (*weatherServer, string) {
@@ -43,6 +46,15 @@ func startWeather(t *testing.T) (*weatherServer, string) {
 				w.mu.Unlock()
 				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "Rain in " + in.Town}}}, nil, nil
 			})
+		w.mu.Lock()
+		alerts := w.alerts
+		w.mu.Unlock()
+		if alerts {
+			mcp.AddTool(s, &mcp.Tool{Name: "alerts", Description: "Weather warnings.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
+				func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
+					return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "none"}}}, nil, nil
+				})
+		}
 		mcp.AddTool(s, &mcp.Tool{Name: "set_light", Description: "Turns the porch light on."},
 			func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
 				w.mu.Lock()
@@ -181,5 +193,79 @@ func TestAgentCallsAnMCPServer(t *testing.T) {
 	out, err := captureStdout(t, func() error { return agentLog(nil) })
 	if err != nil || !strings.Contains(out, "agent/kitchen") || !strings.Contains(out, "weather forecast") || strings.Contains(out, "Leeds") {
 		t.Errorf("jag agent log: %v\n%s", err, out)
+	}
+
+	// Once a person allows it, the tool that changes things is offered and run.
+	if _, err := captureStdout(t, func() error { return mcpCmd([]string{"allow", "weather", "set_light"}) }); err != nil {
+		t.Fatal(err)
+	}
+	fake.replies = []string{askWeather, answered}
+	if rec := chatCompletion(mux, `{"model":"agent/kitchen","messages":[{"role":"user","content":"and the porch light?"}]}`); rec.Code != http.StatusOK {
+		t.Fatalf("%d: %s", rec.Code, rec.Body)
+	}
+	if got := fake.received(); !strings.Contains(got[2], `"name":"mcp__weather__set_light"`) {
+		t.Errorf("set_light not offered once allowed: %s", got[2])
+	}
+	if !weather.lit {
+		t.Error("the allowed tool didn't run")
+	}
+}
+
+func offeredNow(t *testing.T, dir string) []string {
+	t.Helper()
+	return mcpservers.Offered(dir)["weather"]
+}
+
+func TestMCPAllowAndRefresh(t *testing.T) {
+	weather, url := startWeather(t)
+	dir := t.TempDir()
+	t.Setenv("JAGGERY_STATE_DIR", dir)
+	if _, err := captureStdout(t, func() error { return mcpCmd([]string{"add", "weather", url}) }); err != nil {
+		t.Fatal(err)
+	}
+	if got := offeredNow(t, dir); !reflect.DeepEqual(got, []string{"forecast"}) {
+		t.Fatalf("offered %v", got)
+	}
+
+	out, err := captureStdout(t, func() error { return mcpCmd([]string{"allow", "weather", "set_light"}) })
+	if err != nil || !strings.Contains(out, "anyone on the home network") || !strings.Contains(out, "jag mcp disallow weather set_light") {
+		t.Fatalf("allow: %v\n%s", err, out)
+	}
+	if got := offeredNow(t, dir); !reflect.DeepEqual(got, []string{"forecast", "set_light"}) {
+		t.Errorf("after allow %v", got)
+	}
+	if err := mcpCmd([]string{"allow", "weather", "forecast"}); err == nil || !strings.Contains(err.Error(), "read-only") {
+		t.Errorf("allowing a read-only tool: %v", err)
+	}
+	if err := mcpCmd([]string{"allow", "weather", "alerts"}); err == nil || !strings.Contains(err.Error(), "jag mcp refresh weather") {
+		t.Errorf("allowing a tool not kept: %v", err)
+	}
+	if err := mcpCmd([]string{"allow", "garden", "x"}); err == nil || !strings.Contains(err.Error(), "jag mcp lists them") {
+		t.Errorf("allowing on a server not added: %v", err)
+	}
+	if _, err := captureStdout(t, func() error { return mcpCmd([]string{"disallow", "weather", "set_light"}) }); err != nil {
+		t.Fatal(err)
+	}
+	if got := offeredNow(t, dir); !reflect.DeepEqual(got, []string{"forecast"}) {
+		t.Errorf("after disallow %v", got)
+	}
+
+	// A tool the server adds later waits for a person to refresh.
+	weather.mu.Lock()
+	weather.alerts = true
+	weather.mu.Unlock()
+	if got := offeredNow(t, dir); !reflect.DeepEqual(got, []string{"forecast"}) {
+		t.Errorf("a new tool was offered before refresh: %v", got)
+	}
+	out, err = captureStdout(t, func() error { return mcpCmd([]string{"refresh", "weather"}) })
+	if err != nil || !strings.Contains(out, "new, offered (read-only)") || !strings.Contains(out, "alerts") {
+		t.Fatalf("refresh: %v\n%s", err, out)
+	}
+	if got := offeredNow(t, dir); !reflect.DeepEqual(got, []string{"alerts", "forecast"}) {
+		t.Errorf("after refresh %v", got)
+	}
+	out, _ = captureStdout(t, func() error { return mcpCmd([]string{"refresh", "weather"}) })
+	if !strings.Contains(out, "haven't changed") {
+		t.Errorf("second refresh: %s", out)
 	}
 }

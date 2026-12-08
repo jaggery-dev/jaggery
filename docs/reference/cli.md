@@ -254,15 +254,19 @@ Agents are added and removed only on the machine that holds their files.
 usage: jag mcp                                  MCP servers this machine's agents can use
        jag mcp add <name> <url> [--header 'Name: value']...
                                               add a server and keep its tool list
+       jag mcp allow <name> <tool>            offer agents a tool that may change things
+       jag mcp disallow <name> <tool>         stop offering it
+       jag mcp refresh <name>                 show how the server's tools changed, and keep the new list
        jag mcp remove <name>                  forget a server and its headers
 
 An MCP server gives agents tools: the weather, a calendar, a home's lights.
 Jaggery reaches servers over HTTP only; it doesn't run programs.
 
 jag mcp add lists the server's tools and keeps that list. Agents are offered
-only the tools the server marks read-only, and only tools on that list: a tool
-the server adds later isn't offered. Headers, such as an API key, are kept in a
-file readable only by you, and sent only to that server.
+only tools on that list: a tool the server adds later isn't offered until you
+run jag mcp refresh. Of those, they get the tools the server marks read-only,
+and any you allow with jag mcp allow. Headers, such as an API key, are kept in
+a file readable only by you, and sent only to that server.
 
 An agent uses a server when its file names it (mcpServers: weather, or a tool
 such as mcp__weather__forecast) and it was added with jag agent add on this

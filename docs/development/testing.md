@@ -28,7 +28,7 @@ scripts/house-test.sh --agents 5
 scripts/house-test.sh --keep       # keep state and logs to look at
 ```
 
-Runs N agents on one Linux machine, each in its own network and hostname namespace on a bridge (`192.0.2.0/24`), with multicast working between them, as if they were separate machines at home. Scenarios: joining with codes and house-wide trust, one agreed name holder, shared folders across machines, an agent on one machine used from another, a fourth machine on a routed subnet joining with `--at`, and update rollouts against a fake release server (`scripts/fake-releases.py`), including a build that crashes and is rolled back.
+Runs N agents on one Linux machine, each in its own network and hostname namespace on a bridge (`192.0.2.0/24`), with multicast working between them, as if they were separate machines at home. Scenarios: joining with codes and house-wide trust, one agreed name holder, shared folders across machines, an agent on one machine used from another, an MCP server written without the Go SDK (`scripts/fake-mcp.py`) added, allowed and refreshed, a fourth machine on a routed subnet joining with `--at`, and update rollouts against a fake release server (`scripts/fake-releases.py`), including a build that crashes and is rolled back.
 
 Add a scenario when you change how machines behave together.
 
