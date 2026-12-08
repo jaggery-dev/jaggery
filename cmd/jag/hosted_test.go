@@ -82,7 +82,7 @@ func setUpExit(t *testing.T, capUSD string) (*fakeProvider, string, *http.ServeM
 	return fake, dir, mux
 }
 
-func chat(mux *http.ServeMux, body string) *httptest.ResponseRecorder {
+func chatCompletion(mux *http.ServeMux, body string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
 	req.RemoteAddr = "192.0.2.65:50000"
@@ -94,7 +94,7 @@ const redCanary = "4111 1111 1111 1111"
 
 func TestHostedGreenGoesOutAndIsLogged(t *testing.T) {
 	fake, dir, mux := setUpExit(t, "2")
-	rec := chat(mux, `{"model":"fake/m1","max_tokens":5000,"messages":[{"role":"user","content":"how do I bake bread?"}]}`)
+	rec := chatCompletion(mux, `{"model":"fake/m1","max_tokens":5000,"messages":[{"role":"user","content":"how do I bake bread?"}]}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
@@ -124,7 +124,7 @@ func TestHostedGreenGoesOutAndIsLogged(t *testing.T) {
 
 func TestHostedStreamCountsUsage(t *testing.T) {
 	fake, _, mux := setUpExit(t, "2")
-	rec := chat(mux, `{"model":"fake/m1","stream":true,"messages":[{"role":"user","content":"say hi"}]}`)
+	rec := chatCompletion(mux, `{"model":"fake/m1","stream":true,"messages":[{"role":"user","content":"say hi"}]}`)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "[DONE]") {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
@@ -141,10 +141,10 @@ func TestHostedStreamCountsUsage(t *testing.T) {
 // Only the allow-list and the cap can stop a request.
 func TestHostedSendsWithoutInspecting(t *testing.T) {
 	fake, dir, mux := setUpExit(t, "2")
-	if rec := chat(mux, `{"model":"fake/m1","messages":[{"role":"user","content":"email jane@example.com, card `+redCanary+`"}]}`); rec.Code != http.StatusOK {
+	if rec := chatCompletion(mux, `{"model":"fake/m1","messages":[{"role":"user","content":"email jane@example.com, card `+redCanary+`"}]}`); rec.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
-	if rec := chat(mux, `{"model":"fake/m2","messages":[{"role":"user","content":"hi"}]}`); rec.Code != http.StatusForbidden {
+	if rec := chatCompletion(mux, `{"model":"fake/m2","messages":[{"role":"user","content":"hi"}]}`); rec.Code != http.StatusForbidden {
 		t.Fatalf("a model off the allow-list: status %d", rec.Code)
 	}
 	if got := fake.received(); len(got) != 1 {
@@ -163,7 +163,7 @@ func TestHostedSendsWithoutInspecting(t *testing.T) {
 func TestHostedSpendCap(t *testing.T) {
 	// 100 output tokens at $5/M is $0.0005; a cap of $0.0001 can't hold it.
 	fake, _, mux := setUpExit(t, "0.0001")
-	rec := chat(mux, `{"model":"fake/m1","messages":[{"role":"user","content":"hi"}]}`)
+	rec := chatCompletion(mux, `{"model":"fake/m1","messages":[{"role":"user","content":"hi"}]}`)
 	if rec.Code != http.StatusPaymentRequired {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
@@ -194,14 +194,14 @@ func TestHostedProvidersReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A different size is enough to notice, whatever the clock says.
-	if rec := chat(mux, `{"model":"fake/m2","messages":[{"role":"user","content":"hi"}]}`); rec.Code != http.StatusOK {
+	if rec := chatCompletion(mux, `{"model":"fake/m2","messages":[{"role":"user","content":"hi"}]}`); rec.Code != http.StatusOK {
 		t.Fatalf("new model after reload: %d %s", rec.Code, rec.Body)
 	}
 	// A broken file turns hosted models off instead of keeping stale ones.
 	if err := os.WriteFile(path, []byte(`{"providers":[{"name":"fake"`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if rec := chat(mux, `{"model":"fake/m1","messages":[{"role":"user","content":"hi"}]}`); rec.Code == http.StatusOK {
+	if rec := chatCompletion(mux, `{"model":"fake/m1","messages":[{"role":"user","content":"hi"}]}`); rec.Code == http.StatusOK {
 		t.Fatal("a broken providers.json still let requests out")
 	}
 }

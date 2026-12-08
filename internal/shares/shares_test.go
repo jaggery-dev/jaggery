@@ -133,3 +133,20 @@ func TestRootRefusesEscapingSymlink(t *testing.T) {
 		t.Fatalf("read %q through a symlink leading outside the share", b)
 	}
 }
+
+// The house chat's folder is the one folder inside the state folder that may
+// be lent, and a link to elsewhere in the state folder isn't.
+func TestAddChatFolder(t *testing.T) {
+	state := t.TempDir()
+	folder := mkdir(t, state, "chat")
+	if _, err := Add(state, folder, "chat", false, time.Now()); err != nil {
+		t.Fatalf("the chat folder: %v", err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(state, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Add(state, link, "sneaky", false, time.Now()); err == nil {
+		t.Error("a link to the state folder was accepted")
+	}
+}

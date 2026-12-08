@@ -154,6 +154,7 @@ func collectInventory() inventory.Report {
 		r.WithdrawnCommits = update.Withdrawn(dir)
 		r.Shares = shares.Infos(dir, time.Now())
 		r.Agents = agents.Infos(dir)
+		r.ChatSince = loadChatClaim(dir)
 	}
 	if addr, ok := lanAddr(); ok {
 		r.Apps = appCache.Get(context.Background(), addr, time.Now())

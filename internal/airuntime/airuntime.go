@@ -41,6 +41,11 @@ type Model struct {
 	// VRAMBytes is how much GPU memory a loaded model holds, where the
 	// runtime says (Ollama's size_vram); zero when unloaded or unknown.
 	VRAMBytes uint64 `json:"vram_bytes,omitempty"`
+	// ContextTokens is the context the runtime runs the model with now, not
+	// the one it was trained with: Ollama reports 8192 for a model trained
+	// with 262144 when OLLAMA_CONTEXT_LENGTH=8192, and silently drops the
+	// start of a longer prompt. Zero when unknown or not loaded.
+	ContextTokens int `json:"context_tokens,omitempty"`
 
 	// The model's fingerprint and make-up, where the runtime says (Ollama).
 	// Digest identifies the exact files: the same name with a new digest is
@@ -90,8 +95,8 @@ var Names = map[Kind]string{
 
 var detectors = map[Kind]func(ctx context.Context, c *http.Client, baseURL string) ([]Model, bool){
 	Ollama:   detectOllama,
-	LMStudio: detectOpenAI,
-	LlamaCpp: detectOpenAI,
+	LMStudio: detectLMStudio,
+	LlamaCpp: detectLlamaCpp,
 	VLLM:     detectVLLM,
 }
 
@@ -195,9 +200,10 @@ func detectOllama(ctx context.Context, c *http.Client, baseURL string) ([]Model,
 	if ps, ok := getJSON(ctx, c, baseURL+"/api/ps"); ok {
 		loaded := parseOllamaLoaded(ps)
 		for i := range models {
-			if vram, ok := loaded[models[i].Name]; ok {
+			if l, ok := loaded[models[i].Name]; ok {
 				models[i].Loaded = true
-				models[i].VRAMBytes = vram
+				models[i].VRAMBytes = l.vram
+				models[i].ContextTokens = l.context
 			}
 		}
 	}
@@ -242,20 +248,27 @@ func parseOllamaTags(body []byte) ([]Model, bool) {
 	return out, true
 }
 
-// parseOllamaLoaded maps each loaded model to the GPU memory it holds.
-func parseOllamaLoaded(body []byte) map[string]uint64 {
+type ollamaLoaded struct {
+	vram    uint64
+	context int
+}
+
+// parseOllamaLoaded maps each loaded model to the GPU memory it holds and
+// the context it was loaded with.
+func parseOllamaLoaded(body []byte) map[string]ollamaLoaded {
 	var payload struct {
 		Models []struct {
-			Name     string `json:"name"`
-			SizeVRAM uint64 `json:"size_vram"`
+			Name          string `json:"name"`
+			SizeVRAM      uint64 `json:"size_vram"`
+			ContextLength int    `json:"context_length"`
 		} `json:"models"`
 	}
-	loaded := map[string]uint64{}
+	loaded := map[string]ollamaLoaded{}
 	if json.Unmarshal(body, &payload) != nil {
 		return loaded
 	}
 	for _, m := range payload.Models {
-		loaded[m.Name] = m.SizeVRAM
+		loaded[m.Name] = ollamaLoaded{m.SizeVRAM, m.ContextLength}
 	}
 	return loaded
 }
@@ -270,6 +283,76 @@ func detectOpenAI(ctx context.Context, c *http.Client, baseURL string) ([]Model,
 		return nil, false
 	}
 	return parseOpenAIModels(body)
+}
+
+// detectLMStudio reads the OpenAI-shaped list, then LM Studio's own
+// /api/v0/models for which models are loaded and with what context.
+func detectLMStudio(ctx context.Context, c *http.Client, baseURL string) ([]Model, bool) {
+	models, ok := detectOpenAI(ctx, c, baseURL)
+	if !ok {
+		return nil, false
+	}
+	if body, ok := getJSON(ctx, c, baseURL+"/api/v0/models"); ok {
+		loaded := parseLMStudioLoaded(body)
+		for i := range models {
+			models[i].ContextTokens = loaded[models[i].Name]
+		}
+	}
+	return models, true
+}
+
+// parseLMStudioLoaded maps each loaded model to its loaded context length.
+func parseLMStudioLoaded(body []byte) map[string]int {
+	var payload struct {
+		Data []struct {
+			ID                  string `json:"id"`
+			State               string `json:"state"`
+			LoadedContextLength int    `json:"loaded_context_length"`
+		} `json:"data"`
+	}
+	loaded := map[string]int{}
+	if json.Unmarshal(body, &payload) != nil {
+		return loaded
+	}
+	for _, m := range payload.Data {
+		if m.State == "loaded" {
+			loaded[m.ID] = m.LoadedContextLength
+		}
+	}
+	return loaded
+}
+
+// detectLlamaCpp reads the OpenAI-shaped list, then llama-server's /props
+// for the context each request gets. llama-server serves the one model it
+// was started with.
+func detectLlamaCpp(ctx context.Context, c *http.Client, baseURL string) ([]Model, bool) {
+	models, ok := detectOpenAI(ctx, c, baseURL)
+	if !ok {
+		return nil, false
+	}
+	n := 0
+	if body, ok := getJSON(ctx, c, baseURL+"/props"); ok {
+		n = parseLlamaCppContext(body)
+	}
+	if len(models) == 1 {
+		models[0].ContextTokens = n
+	}
+	return models, true
+}
+
+// parseLlamaCppContext reads the context a request gets from llama-server's
+// /props: default_generation_settings.n_ctx, which is per slot when the
+// server runs several in parallel.
+func parseLlamaCppContext(body []byte) int {
+	var payload struct {
+		Settings struct {
+			NCtx int `json:"n_ctx"`
+		} `json:"default_generation_settings"`
+	}
+	if json.Unmarshal(body, &payload) != nil {
+		return 0
+	}
+	return payload.Settings.NCtx
 }
 
 func parseOpenAIModels(body []byte) ([]Model, bool) {
@@ -315,18 +398,27 @@ func parseVLLMModels(body []byte) ([]Model, bool) {
 	}
 	var payload struct {
 		Data []struct {
-			OwnedBy string `json:"owned_by"`
+			OwnedBy     string `json:"owned_by"`
+			MaxModelLen int    `json:"max_model_len"`
 		} `json:"data"`
 	}
 	if json.Unmarshal(body, &payload) != nil {
 		return nil, false
 	}
+	vllm := false
 	for _, m := range payload.Data {
-		if m.OwnedBy == "vllm" {
-			return models, true
+		vllm = vllm || m.OwnedBy == "vllm"
+	}
+	if !vllm {
+		return nil, false
+	}
+	// vLLM serves each model with the context it was started with.
+	for i := range models {
+		if i < len(payload.Data) {
+			models[i].ContextTokens = payload.Data[i].MaxModelLen
 		}
 	}
-	return nil, false
+	return models, true
 }
 
 // Summary is a short human description, e.g. "ollama: 3 models (1 loaded)".

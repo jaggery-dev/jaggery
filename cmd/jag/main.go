@@ -62,6 +62,7 @@ usage:
   jag share           folders this machine lends to models and agents (jag share add <folder>)
   jag agent           ready-made agents apps use on ai.local (jag agent add <path>)
   jag files [log]     what models and agents read and changed in shares (jag files restore)
+  jag chat            where the house chat on the page lives (jag chat here moves it)
   jag version         show this build's version
   jag licences        the licences of Jaggery and the software built into it
   jag update          install the newest release (--check, --rollback)
@@ -150,6 +151,8 @@ func run(cmd string, args []string) error {
 		err = share(args)
 	case "agent", "agents":
 		err = agentCmd(args)
+	case "chat":
+		err = chatCmd(args)
 	case "files":
 		err = files(args)
 	case "version", "--version":
@@ -216,6 +219,7 @@ func up() error {
 	}
 
 	activityRec = newRecorder(activityLog, id.Name, store)
+	startHouseChat(stateDir, discovery.AgentPort, id, store)
 	api, err := serveAgentAPI(id, store, discovery.AgentPort)
 	if err != nil {
 		return err
@@ -590,6 +594,7 @@ func updateHouse(ctx context.Context, id *identity.Identity, store *home.Store) 
 		}
 	}
 	_ = house.Save(dir, snap)
+	chatStepDown(dir)
 }
 
 func findMachine(machines []house.Machine, id string) (house.Machine, bool) {
@@ -1218,6 +1223,7 @@ func serveAgentAPI(id *identity.Identity, store *home.Store, port int) (*http.Se
 
 	registerRouter(mux, id, store)
 	registerMCP(mux, id, store)
+	mux.Handle(houseChatPath, chatEntry(id, store, true))
 
 	listener, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
 	if err != nil {
@@ -1292,6 +1298,8 @@ func serveSecureAPI(id *identity.Identity, store *home.Store, port int) (*http.S
 
 	mux.HandleFunc("POST "+reach.Path, reachHandler(id))
 	mux.HandleFunc("POST "+filesPath, filesHandler(identity.StateDir, peerNameFrom(store)))
+	mux.Handle(houseChatPath, chatEntry(id, store, false))
+	mux.HandleFunc("GET "+chatExportPath, chatExportHandler)
 	mux.HandleFunc("GET "+pairing.RosterPath, rosterHandler(id, store))
 	mux.HandleFunc("GET "+approvalsPath, approvalsHandler)
 	mux.HandleFunc("GET "+activityPath, func(w http.ResponseWriter, r *http.Request) {

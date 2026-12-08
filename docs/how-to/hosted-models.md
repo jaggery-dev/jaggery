@@ -29,6 +29,7 @@ In the same directory:
       "price": {"input_per_mtok": 0.50, "output_per_mtok": 1.50},
       "cap_usd": 5.00,
       "max_output_tokens": 2048,
+      "context": {"small-model": 32768, "big-model": 131072},
       "free": {"tokens": 1000000, "per": "month"}
     }
   ],
@@ -47,6 +48,7 @@ In the same directory:
 | `price` | yes | US dollars per million tokens, used to keep to the cap. |
 | `cap_usd` | yes | The most the house may ever spend here. A request that could pass it is refused. |
 | `max_output_tokens` | no | Caps each reply (default 1024). |
+| `context` | no | Each model's context window in tokens, as the provider documents it. The house chat fits its prompts to it, and to 4,096 for a model not listed. |
 | `free` | no | A free allowance used first: `tokens` per `once`, `day` or `month`. |
 | `groups` | no | A name for an ordered list of `provider/model`, offered to apps as one model. Each request goes to the first member with free allowance left, and moves on if a provider is out of quota or down. |
 

@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -57,7 +58,11 @@ type Provider struct {
 	// could take the total past it is refused.
 	CapUSD          float64 `json:"cap_usd"`
 	MaxOutputTokens int     `json:"max_output_tokens,omitempty"`
-	Policy          Policy  `json:"policy"`
+	// Context is each model's context window in tokens, as the provider
+	// documents it: {"big-model": 131072}. Optional; the house chat fits
+	// its prompts to it, and to 4096 for a model not listed.
+	Context map[string]int `json:"context,omitempty"`
+	Policy  Policy         `json:"policy"`
 	// Free is the provider's free allowance, used before anything is paid
 	// for (slice X5). Tokens count prompt and reply together.
 	Free *Free `json:"free,omitempty"`
@@ -178,6 +183,14 @@ func (p *Provider) validate() error {
 		case "once", "day", "month":
 		default:
 			return fmt.Errorf(`free.per must be "once", "day" or "month", not %q`, p.Free.Per)
+		}
+	}
+	for m, n := range p.Context {
+		if !slices.Contains(p.Models, m) {
+			return fmt.Errorf("context lists %q, which isn't in models", m)
+		}
+		if n <= 0 {
+			return fmt.Errorf("context for %q must be above 0", m)
 		}
 	}
 	if p.Price.InputPerMTok <= 0 || p.Price.OutputPerMTok <= 0 {

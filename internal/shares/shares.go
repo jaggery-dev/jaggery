@@ -20,6 +20,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/jaggery-dev/jaggery/internal/chat"
 )
 
 // File is the shares' file in the state directory.
@@ -137,7 +139,12 @@ func Add(dir, folder, name string, writable bool, now time.Time) (Share, error) 
 	if err != nil {
 		state = dir
 	}
-	if within(state, abs) || within(abs, state) {
+	// The house chat's folder is the one folder inside it that may be lent:
+	// it holds only the house's notes (memory.md, saved chats). abs has its
+	// symlinks resolved, so a link pointing back into the state folder is
+	// still refused.
+	chatFolder := filepath.Join(state, chat.Folder)
+	if (within(state, abs) || within(abs, state)) && !within(chatFolder, abs) {
 		return Share{}, errors.New("refusing to share Jaggery's state folder (it holds this machine's keys)")
 	}
 	if name == "" {

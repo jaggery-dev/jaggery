@@ -19,10 +19,10 @@ func TestParseOllamaTags(t *testing.T) {
 }
 
 func TestParseOllamaLoaded(t *testing.T) {
-	loaded := parseOllamaLoaded([]byte(`{"models":[{"name":"llama3.2:3b","size_vram":2738880512}]}`))
-	vram, ok := loaded["llama3.2:3b"]
-	if !ok || vram != 2738880512 {
-		t.Errorf("llama3.2:3b: loaded=%v vram=%d, want loaded with 2738880512", ok, vram)
+	loaded := parseOllamaLoaded([]byte(`{"models":[{"name":"llama3.2:3b","size_vram":2738880512,"context_length":8192}]}`))
+	l, ok := loaded["llama3.2:3b"]
+	if !ok || l.vram != 2738880512 || l.context != 8192 {
+		t.Errorf("llama3.2:3b: loaded=%v %+v, want loaded with 2738880512 bytes and 8192 tokens", ok, l)
 	}
 	if _, ok := loaded["qwen3:14b"]; ok {
 		t.Errorf("loaded set wrong: %v", loaded)
@@ -119,5 +119,29 @@ func TestOllamaTagsCarryTheFingerprint(t *testing.T) {
 	m := models[0]
 	if m.Digest != "a80c4f17acd5" || m.Format != "gguf" || m.Parameters != "3.2B" || m.Quantization != "Q4_K_M" || len(m.Capabilities) != 2 {
 		t.Fatalf("got %+v", m)
+	}
+}
+
+func TestParseLMStudioLoaded(t *testing.T) {
+	loaded := parseLMStudioLoaded([]byte(`{"object":"list","data":[
+		{"id":"qwen3-4b","state":"loaded","max_context_length":262144,"loaded_context_length":8192},
+		{"id":"gemma-3-12b","state":"not-loaded","max_context_length":131072}]}`))
+	if loaded["qwen3-4b"] != 8192 {
+		t.Errorf("qwen3-4b: got %d, want the loaded 8192, not the trained 262144", loaded["qwen3-4b"])
+	}
+	if _, ok := loaded["gemma-3-12b"]; ok {
+		t.Errorf("a model that isn't loaded has no context yet: %v", loaded)
+	}
+}
+
+func TestParseLlamaCppContext(t *testing.T) {
+	for body, want := range map[string]int{
+		`{"default_generation_settings":{"n_ctx":16384},"total_slots":1}`: 16384,
+		`{"total_slots":1}`: 0,
+		`not json`:          0,
+	} {
+		if got := parseLlamaCppContext([]byte(body)); got != want {
+			t.Errorf("%s: got %d, want %d", body, got, want)
+		}
 	}
 }

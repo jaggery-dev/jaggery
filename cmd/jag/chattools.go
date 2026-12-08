@@ -1,0 +1,179 @@
+package main
+
+// The house chat's tools: the read-only tools of the house's own MCP server
+// (ai.local/mcp, the shared folders). The chat is an MCP client like any
+// agent, so its reads go through the same checks and are logged by
+// `jag files log` under "house chat". Write tools are never offered: a
+// conversation the whole house shares shouldn't change files, even in a
+// writable share.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/jaggery-dev/jaggery/internal/chat"
+	"github.com/jaggery-dev/jaggery/internal/version"
+)
+
+// chatToolbox opens a connection to the tools for one answer.
+type chatToolbox interface {
+	// Open lists the tools on offer; nil when there are none (no shares).
+	Open(ctx context.Context) (chatToolSession, []chat.Tool, error)
+}
+
+type chatToolSession interface {
+	Call(ctx context.Context, name, args string) string
+	Close()
+}
+
+// maxToolRounds is how many times one answer may go back to the tools.
+const maxToolRounds = 4
+
+// mcpToolbox reaches this machine's own /mcp.
+type mcpToolbox struct {
+	endpoint string // http://127.0.0.1:7373/mcp
+	// available reports whether the house shares any folder; no shares, no
+	// tools, and no context spent on them.
+	available func() bool
+}
+
+func (m mcpToolbox) Open(ctx context.Context) (chatToolSession, []chat.Tool, error) {
+	if m.available != nil && !m.available() {
+		return nil, nil, nil
+	}
+	client := mcp.NewClient(&mcp.Implementation{Name: "house chat", Version: version.Version}, nil)
+	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: m.endpoint}, nil)
+	if err != nil {
+		return nil, nil, fmt.Errorf("reaching the shared folders: %w", err)
+	}
+	res, err := session.ListTools(ctx, nil)
+	if err != nil {
+		session.Close()
+		return nil, nil, fmt.Errorf("listing the shared folders' tools: %w", err)
+	}
+	tools := readOnlyTools(res.Tools)
+	if len(tools) == 0 {
+		session.Close()
+		return nil, nil, nil
+	}
+	allowed := map[string]bool{}
+	for _, t := range tools {
+		allowed[t.Function.Name] = true
+	}
+	return mcpToolSession{session, allowed}, tools, nil
+}
+
+// readOnlyTools are the tools the server marks read-only, in OpenAI's shape.
+func readOnlyTools(list []*mcp.Tool) []chat.Tool {
+	var out []chat.Tool
+	for _, t := range list {
+		if t.Annotations == nil || !t.Annotations.ReadOnlyHint {
+			continue
+		}
+		out = append(out, chat.Tool{Type: "function", Function: chat.ToolFunction{Name: t.Name, Description: t.Description, Parameters: toolParameters(t.InputSchema)}})
+	}
+	return out
+}
+
+// toolParameters is a tool's input schema as model runtimes accept it: an
+// object with a properties object, even for a tool that takes nothing
+// (Ollama refuses a schema without one).
+func toolParameters(schema any) map[string]any {
+	params := map[string]any{}
+	if raw, err := json.Marshal(schema); err == nil {
+		_ = json.Unmarshal(raw, &params)
+	}
+	if params == nil { // the schema was null
+		params = map[string]any{}
+	}
+	params["type"] = "object"
+	if p, ok := params["properties"].(map[string]any); !ok || p == nil {
+		params["properties"] = map[string]any{}
+	}
+	return params
+}
+
+type mcpToolSession struct {
+	s *mcp.ClientSession
+	// allowed are the tools offered; a model can name any tool, so the
+	// rest (write_file, delete_file) are refused here, not just left out.
+	allowed map[string]bool
+}
+
+func (m mcpToolSession) Close() { _ = m.s.Close() }
+
+// Call runs a tool and returns what the model reads back: the text, or a
+// note for content a chat model can't take (images, other files). Errors
+// come back as text too, so the model can say what went wrong.
+func (m mcpToolSession) Call(ctx context.Context, name, args string) string {
+	if !m.allowed[name] {
+		return fmt.Sprintf("The house chat can't use %s: it only reads the shared folders.", name)
+	}
+	var in map[string]any
+	if strings.TrimSpace(args) != "" {
+		if err := json.Unmarshal([]byte(args), &in); err != nil {
+			return "The tool's arguments weren't valid JSON: " + err.Error()
+		}
+	}
+	res, err := m.s.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: in})
+	if err != nil {
+		return "The tool failed: " + err.Error()
+	}
+	var b strings.Builder
+	for _, c := range res.Content {
+		switch c := c.(type) {
+		case *mcp.TextContent:
+			b.WriteString(c.Text)
+		case *mcp.ImageContent:
+			fmt.Fprintf(&b, "(an image, %s: the house chat can't show images to the model)", c.MIMEType)
+		case *mcp.EmbeddedResource:
+			if c.Resource != nil && c.Resource.Text != "" {
+				b.WriteString(c.Resource.Text)
+			} else if c.Resource != nil {
+				fmt.Fprintf(&b, "(a %s file: not text, so the house chat can't read it)", c.Resource.MIMEType)
+			}
+		default:
+			b.WriteString("(content the house chat can't read)")
+		}
+		b.WriteString("\n")
+	}
+	if res.IsError {
+		return "The tool reported an error: " + b.String()
+	}
+	return b.String()
+}
+
+// lookedAt is how a tool call is shown to people: "read_file recipes/pasta.md".
+func lookedAt(name, args string) string {
+	var in map[string]any
+	_ = json.Unmarshal([]byte(args), &in)
+	var parts []string
+	if n, ok := in["name"].(string); ok && n != "" {
+		return name + " " + n // use_skill Meal planner
+	}
+	if sk, ok := in["skill"].(string); ok && sk != "" {
+		for _, k := range []string{"text", "item"} {
+			if v, ok := in[k].(string); ok && v != "" {
+				return fmt.Sprintf("%s %s: %s", name, sk, v) // add_entry Grocery: milk
+			}
+		}
+		return name + " " + sk
+	}
+	for _, k := range []string{"share", "path", "query"} {
+		if v, ok := in[k].(string); ok && v != "" {
+			if k == "query" {
+				v = fmt.Sprintf("%q", v)
+			}
+			parts = append(parts, v)
+		}
+	}
+	where := strings.Join(parts, "/")
+	if len(parts) == 3 || (len(parts) == 2 && in["query"] != nil) {
+		where = strings.Join(parts[:len(parts)-1], "/") + " for " + parts[len(parts)-1]
+	}
+	return strings.TrimSpace(name + " " + where)
+}

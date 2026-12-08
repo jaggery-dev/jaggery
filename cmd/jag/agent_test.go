@@ -63,7 +63,7 @@ func TestAgentRequestGoesToItsModelWithInstructionsAndSkills(t *testing.T) {
 	fake, dir, mux := setUpExit(t, "2")
 	folder := addKitchen(t, dir, "fake/m1")
 
-	rec := chat(mux, `{"model":"agent/kitchen","temperature":0.2,"messages":[{"role":"system","content":"Be brief."},{"role":"user","content":"what's for dinner?"}]}`)
+	rec := chatCompletion(mux, `{"model":"agent/kitchen","temperature":0.2,"messages":[{"role":"system","content":"Be brief."},{"role":"user","content":"what's for dinner?"}]}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
@@ -93,7 +93,7 @@ func TestAgentRequestGoesToItsModelWithInstructionsAndSkills(t *testing.T) {
 	if err := os.WriteFile(p, []byte(strings.Replace(string(raw), "plan meals", "plan meals in French", 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	chat(mux, `{"model":"agent/kitchen","messages":[{"role":"user","content":"hi"}]}`)
+	chatCompletion(mux, `{"model":"agent/kitchen","messages":[{"role":"user","content":"hi"}]}`)
 	if _, msgs := sentTo(t, fake.received()[1]); !strings.Contains(msgs[0].Content, "in French") {
 		t.Errorf("edit not used: %s", msgs[0].Content)
 	}
@@ -113,7 +113,7 @@ func TestAgentRefusals(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			rec := chat(mux, c.body)
+			rec := chatCompletion(mux, c.body)
 			if rec.Code != c.status || !strings.Contains(rec.Body.String(), c.msg) {
 				t.Errorf("got %d %s, want %d containing %q", rec.Code, rec.Body, c.status, c.msg)
 			}
@@ -123,7 +123,7 @@ func TestAgentRefusals(t *testing.T) {
 		t.Errorf("%d refused requests reached the provider", n)
 	}
 	// Empty tools are what some apps always send; they aren't a refusal.
-	if rec := chat(mux, `{"model":"agent/kitchen","messages":[{"role":"user","content":"hi"}],"tools":[]}`); rec.Code != http.StatusOK {
+	if rec := chatCompletion(mux, `{"model":"agent/kitchen","messages":[{"role":"user","content":"hi"}],"tools":[]}`); rec.Code != http.StatusOK {
 		t.Errorf("empty tools: %d %s", rec.Code, rec.Body)
 	}
 }
@@ -148,7 +148,7 @@ func TestAgentOnAMachineThatIsAway(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	registerRouter(mux, nil, nil)
-	rec := chat(mux, `{"model":"agent/kitchen","messages":[{"role":"user","content":"hi"}]}`)
+	rec := chatCompletion(mux, `{"model":"agent/kitchen","messages":[{"role":"user","content":"hi"}]}`)
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "on nas, which is away") {
 		t.Fatalf("got %d %s", rec.Code, rec.Body)
 	}

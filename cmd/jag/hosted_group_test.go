@@ -45,7 +45,7 @@ func setUpGroup(t *testing.T, aFree string) (a, b *fakeProvider, dir string, mux
 }
 
 func ask(mux *http.ServeMux, model, question string) *httptest.ResponseRecorder {
-	return chat(mux, `{"model":"`+model+`","messages":[{"role":"user","content":"`+question+`"}]}`)
+	return chatCompletion(mux, `{"model":"`+model+`","messages":[{"role":"user","content":"`+question+`"}]}`)
 }
 
 func TestGroupFallsBackOnQuotaAndCoolsDown(t *testing.T) {
@@ -110,13 +110,13 @@ func TestGroupKeepsAConversationOnOneModel(t *testing.T) {
 	a, b, _, mux := setUpGroup(t, "100000")
 	a.status = http.StatusTooManyRequests
 	conv := `{"model":"coding","messages":[{"role":"user","content":"plan the refactor"}]}`
-	chat(mux, conv) // a refuses, b answers
+	chatCompletion(mux, conv) // a refuses, b answers
 	a.status = 0
 	groupState.Lock()
 	groupState.cool = nil // a is back
 	groupState.Unlock()
 	// The same conversation, a turn later, stays with b; a new one goes to a.
-	chat(mux, `{"model":"coding","messages":[{"role":"user","content":"plan the refactor"},{"role":"assistant","content":"ok"},{"role":"user","content":"go on"}]}`)
+	chatCompletion(mux, `{"model":"coding","messages":[{"role":"user","content":"plan the refactor"},{"role":"assistant","content":"ok"},{"role":"user","content":"go on"}]}`)
 	ask(mux, "coding", "a new conversation")
 	if len(b.received()) != 2 || len(a.received()) != 2 {
 		t.Fatalf("a got %d (want 2: the refusal and the new conversation), b got %d (want 2)", len(a.received()), len(b.received()))
