@@ -98,6 +98,9 @@ func TestOpenAsksForMore(t *testing.T) {
 		{"new tool", "tools: Read\n", "tools: Read, Grep\n", []string{"tool search"}},
 		{"tools list dropped", "tools: Read\n", "", []string{"every tool (the file no longer lists its tools)"}},
 		{"no tools list before", "", "tools: Read\n", nil},
+		{"new share", "shares: recipes\n", "shares: recipes, notes\n", []string{"share notes"}},
+		{"shares named after", "", "shares: recipes\n", []string{"share recipes"}},
+		{"shares narrowed", "shares: recipes, notes\n", "shares: recipes\n", nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -291,5 +294,49 @@ func TestInfoServers(t *testing.T) {
 				t.Errorf("asks for more %v", i.AsksForMore)
 			}
 		})
+	}
+}
+
+func TestShares(t *testing.T) {
+	cases := []struct {
+		name           string
+		file, recorded []string
+		want           []string
+		all            bool
+	}{
+		{"named none", nil, nil, nil, true},
+		{"named and recorded", []string{"recipes"}, []string{"recipes", "notes"}, []string{"recipes"}, false},
+		{"named after it was added", []string{"recipes", "notes"}, []string{"recipes"}, []string{"recipes"}, false},
+		{"named, none recorded", []string{"recipes"}, nil, []string{}, false},
+		{"shares: with no names", []string{}, nil, []string{}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cur := Current{Record: Record{Shares: c.recorded}, Agent: Agent{Shares: c.file}}
+			got, all := cur.Shares()
+			if all != c.all || !reflect.DeepEqual(got, c.want) {
+				t.Errorf("got %#v, %v; want %#v, %v", got, all, c.want, c.all)
+			}
+		})
+	}
+}
+
+func TestSharesField(t *testing.T) {
+	for _, c := range []struct {
+		front string
+		want  []string
+	}{
+		{"", nil},
+		{"shares: recipes, notes\n", []string{"recipes", "notes"}},
+		{"shares:\n  - recipes\n", []string{"recipes"}},
+		{"shares:\n", []string{}},
+	} {
+		a, err := ParseAgent("kitchen.md", []byte("---\nname: kitchen\ndescription: Plans meals.\n"+c.front+"---\nHelp.\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(a.Shares, c.want) || len(a.Unused) != 0 {
+			t.Errorf("%q: shares %#v, unused %v", c.front, a.Shares, a.Unused)
+		}
 	}
 }

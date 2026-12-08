@@ -106,6 +106,26 @@ func hostedConfig() hosted.Config {
 	return cfg
 }
 
+// hostedProvider names the provider a model is sent to, if it is a hosted
+// model (provider/model). Outside jag up, as in jag agent add, it reads
+// providers.json itself.
+func hostedProvider(model string) (string, bool) {
+	cfg := hostedConfig()
+	if exit.spend == nil {
+		if dir, err := identity.StateDir(); err == nil {
+			cfg, _ = hosted.Load(dir)
+		}
+	}
+	for _, p := range cfg.Providers {
+		for _, m := range p.Models {
+			if p.Name+"/"+m == model {
+				return p.Name, true
+			}
+		}
+	}
+	return "", false
+}
+
 // hostedModels lists this machine's hosted models for /v1/models.
 func hostedModels() []router.MergedModel {
 	var out []router.MergedModel

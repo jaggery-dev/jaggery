@@ -46,7 +46,10 @@ type Agent struct {
 	// reach. Disallowed removes from it. Both use Jaggery's names.
 	Tools      []string
 	Disallowed []string
-	MaxTurns   int
+	// Shares are the house's shared folders it may read, by name; nil
+	// means the file names none (see Current.Shares).
+	Shares   []string
+	MaxTurns int
 	// Path is the agent file.
 	Path string
 	// Unused lists fields Jaggery doesn't read; Notes says what else was
@@ -85,6 +88,7 @@ var namePattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 var agentFields = map[string]bool{
 	"name": true, "description": true, "model": true, "skills": true,
 	"mcpServers": true, "tools": true, "disallowedTools": true, "maxTurns": true,
+	"shares": true,
 }
 
 // Claude's own model names mean nothing in a house.
@@ -191,6 +195,14 @@ func ParseAgent(path string, data []byte) (Agent, error) {
 	if n := root.vals["skills"]; n != nil {
 		if a.Skills, err = n.names(); err != nil {
 			return Agent{}, fileErr(path, err)
+		}
+	}
+	if n := root.vals["shares"]; n != nil {
+		if a.Shares, err = n.names(); err != nil {
+			return Agent{}, fileErr(path, err)
+		}
+		if a.Shares == nil {
+			a.Shares = []string{} // named, but none: no shares at all
 		}
 	}
 	if err := a.readServers(root.vals["mcpServers"]); err != nil {

@@ -115,7 +115,7 @@ The file says what the agent is; a person decides what it can reach.
 - **The app's own tools:** offered with the agent's; calls to them go back to the app (decision 4).
 - **Which models get tools:** as for the house chat, a house model whose runtime reports it can call tools, with at least an 8k context; a hosted model gets only `use_skill`. Any other model gets the instructions and the skills that fit, with no tools.
 - **Tool rounds aren't streamed.** The app sees the final answer stream in, after the rounds. Which tools were called goes in a `jaggery` field next to the answer, which apps ignore.
-- **Hosted models:** an agent can use an allowed hosted model. It then gets no share tools and no skills from the shares, so the house's files don't leave through it. Its own folder's skills and its MCP servers are sent, because a person picked both for this agent. The whole request is in `jag outbound`, as any hosted request is.
+- **Hosted models:** an agent can use an allowed hosted model. It then reads only the shares its file names in `shares`, recorded by `jag agent add` like its servers, which says where the files go; naming none means no share tools. `shares` narrows the shares for any model. No skills come from the shares. Its own folder's skills and its MCP servers are sent, because a person picked both for this agent. The whole request is in `jag outbound`, as any hosted request is.
 - **Writes** happen only through MCP tools a person allowed. The shares' `write_file` and `delete_file` are not offered to agents in this track, even on writable shares; whether to allow them is a question for M7. MCP writes are as undoable as the server makes them, and `jag mcp allow` says so.
 
 ## State

@@ -324,3 +324,100 @@ func TestAgentRoundsWithTheAppsTools(t *testing.T) {
 		}
 	})
 }
+
+// An agent whose file names shares reads only those, with any model; a
+// hosted model reads shares only when they are named.
+func TestAgentReadsTheSharesItNames(t *testing.T) {
+	box := &fakeToolbox{}
+	saved := agentShareTools
+	agentShareTools = func(string, []string) chatToolbox { return box }
+	t.Cleanup(func() { agentShareTools = saved })
+	r := httptest.NewRequest(http.MethodPost, "/", nil)
+	named := agents.Current{Record: agents.Record{Name: "kitchen", Shares: []string{"recipes"}},
+		Agent: agents.Agent{Tools: []string{"read_file", "list_shares"}, Shares: []string{"recipes"}}}
+
+	tools := openAgentTools(r, named, chatModel{ID: "fake/m1", Hosted: "fake"}, nil)
+	if tools == nil || tools.session == nil {
+		t.Fatal("a hosted model wasn't given the shares its file names")
+	}
+	call := func(name, args string) string {
+		c := chat.ToolCall{}
+		c.Function.Name, c.Function.Arguments = name, args
+		return tools.run(r, c)
+	}
+	box.result = "read"
+	if got := call("read_file", `{"share":"recipes","path":"pasta.md"}`); got != "read" {
+		t.Errorf("named share: %q", got)
+	}
+	for _, args := range []string{`{"share":"notes","path":"diary.md"}`, `{"path":"diary.md"}`} {
+		if got := call("read_file", args); !strings.Contains(got, "can't read the share") {
+			t.Errorf("%s: %q", args, got)
+		}
+	}
+	if len(box.asked) != 1 {
+		t.Errorf("calls that reached the shares: %v", box.asked)
+	}
+	box.result = "notes: on laptop, read-only\nrecipes: on nas, read-only\n"
+	if got := call("list_shares", "{}"); got != "recipes: on nas, read-only\n" {
+		t.Errorf("list_shares: %q", got)
+	}
+	if n := tools.note([]string{"recipes", "notes"}); !strings.Contains(n, "The shares: recipes.") {
+		t.Errorf("note: %s", n)
+	}
+
+	none := named
+	none.Agent.Shares = []string{}
+	if openAgentTools(r, none, chatModel{ID: "qwen3:8b", Tools: true, Context: 8192}, nil) != nil {
+		t.Error("shares: with no names still opened the shares")
+	}
+	all := named
+	all.Agent.Shares = nil
+	if tools := openAgentTools(r, all, chatModel{ID: "qwen3:8b", Tools: true, Context: 8192}, nil); tools == nil || tools.shares != nil {
+		t.Error("an agent naming no shares should read them all with a model in the house")
+	}
+}
+
+// The page and jag agent don't offer the shares to an agent that can read
+// none of them.
+func TestReadsShares(t *testing.T) {
+	setUpExit(t, "2") // the hosted provider "fake", with model m1
+	tools := []string{"read_file", "use_skill"}
+	for _, c := range []struct {
+		name  string
+		info  agents.Info
+		tools []string
+	}{
+		{"house model, all shares", agents.Info{Model: "qwen3:8b", Tools: tools}, tools},
+		{"hosted, none named", agents.Info{Model: "fake/m1", Tools: tools}, []string{"use_skill"}},
+		{"hosted, named", agents.Info{Model: "fake/m1", Tools: tools, Shares: []string{"recipes"}}, tools},
+		{"shares: with no names", agents.Info{Model: "qwen3:8b", Tools: tools, Shares: []string{}}, []string{"use_skill"}},
+	} {
+		if got := readsShares(c.info).Tools; !reflect.DeepEqual(got, c.tools) {
+			t.Errorf("%s: %v, want %v", c.name, got, c.tools)
+		}
+	}
+}
+
+// jag agent add says where a hosted agent's files go, and that one naming
+// no shares reads none.
+func TestAgentAddSaysWhereSharedFilesGo(t *testing.T) {
+	setUpExit(t, "2")
+	folder := t.TempDir()
+	writeFiles(t, folder, map[string]string{
+		"agents/kitchen.md": "---\nname: kitchen\ndescription: Plans meals.\nmodel: fake/m1\nshares: recipes\ntools: Read\n---\nHelp.\n",
+		"agents/helper.md":  "---\nname: helper\ndescription: Helps.\nmodel: fake/m1\ntools: Read\n---\nHelp.\n",
+	})
+	out, err := captureStdout(t, func() error { return agentCmd([]string{"add", folder}) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"shares     recipes, read-only, with read_file",
+		"files it reads from these go to fake, outside the house",
+		"shares     none: fake/m1 is a hosted model, so it reads only shares its file names",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("%q missing from:\n%s", want, out)
+		}
+	}
+}

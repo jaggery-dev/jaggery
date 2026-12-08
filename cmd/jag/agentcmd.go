@@ -124,9 +124,36 @@ func printAdded(dir string, snap house.Snapshot, p agents.Pack, a agents.Agent, 
 		}
 	}
 	cur := agents.Current{Record: r, Agent: a}
-	if t := slices.DeleteFunc(cur.Tools(), func(n string) bool { return n == agents.UseSkill }); len(t) > 0 {
+	provider, hosted := hostedProvider(a.Model)
+	shareNames, allShares := cur.Shares()
+	t := slices.DeleteFunc(cur.Tools(), func(n string) bool { return n == agents.UseSkill })
+	switch {
+	case len(t) == 0 && len(shareNames) > 0:
+		fmt.Printf("  shares     %s, but its tools don't include Read or Grep, so it can't read them\n", strings.Join(shareNames, ", "))
+	case len(t) == 0:
+	case allShares && hosted:
+		fmt.Printf("  shares     none: %s is a hosted model, so it reads only shares its file names (shares: recipes)\n", a.Model)
+	case allShares:
 		fmt.Printf("  tools      %s, on the house's shared folders, read-only\n", strings.Join(t, ", "))
 		fmt.Printf("             (for models in the house that can call tools, with at least an 8k context)\n")
+	case len(shareNames) == 0:
+		fmt.Println("  shares     none (its file says shares: with no names)")
+	default:
+		fmt.Printf("  shares     %s, read-only, with %s\n", strings.Join(shareNames, ", "), strings.Join(t, ", "))
+		if hosted {
+			fmt.Printf("             files it reads from these go to %s, outside the house; jag outbound shows each request\n", provider)
+		}
+		if snap.Self.MachineID != "" {
+			have := map[string]bool{}
+			for _, h := range houseShares(dir, snap) {
+				have[h.Name] = true
+			}
+			for _, s := range shareNames {
+				if !have[s] {
+					fmt.Printf("             no share named %s in the house yet: share it with jag share add <folder> --name %s\n", s, s)
+				}
+			}
+		}
 	}
 	for _, s := range cur.Info(mcpservers.Offered(dir)).Servers {
 		switch {
@@ -150,9 +177,32 @@ func printAdded(dir string, snap house.Snapshot, p agents.Pack, a agents.Agent, 
 	fmt.Printf("apps reach it as the model agent/%s on http://ai.local/v1\n", a.Name)
 }
 
+// agentInfos is what this machine tells the house about its agents.
+func agentInfos(dir string) []agents.Info {
+	var out []agents.Info
+	for _, i := range agents.Infos(dir, mcpservers.Offered(dir)) {
+		out = append(out, readsShares(i))
+	}
+	return out
+}
+
+// readsShares drops the shares' tools from what an agent can use when it
+// can read no share: its file names none and its model is hosted, or its
+// file says shares: with no names.
+func readsShares(i agents.Info) agents.Info {
+	_, hosted := hostedProvider(i.Model)
+	if (i.Shares == nil && hosted) || (i.Shares != nil && len(i.Shares) == 0) {
+		i.Tools = slices.DeleteFunc(slices.Clone(i.Tools), func(t string) bool { return t != agents.UseSkill })
+	}
+	return i
+}
+
 // houseHasModel says whether a model on ai.local, or an allowed hosted
 // model, has the name.
 func houseHasModel(snap house.Snapshot, model string) bool {
+	if _, ok := hostedProvider(model); ok {
+		return true
+	}
 	for _, m := range append(router.MergedModels(snap.All()), hostedModels()...) {
 		if m.ID == model {
 			return true
@@ -194,6 +244,7 @@ type agentJSON struct {
 	Skills  []string            `json:"skills,omitempty"`
 	Tools   []string            `json:"tools,omitempty"`
 	Servers []agents.ServerInfo `json:"servers,omitempty"`
+	Shares  []string            `json:"shares,omitempty"`
 	Online  bool                `json:"online"`
 }
 
@@ -215,16 +266,16 @@ func listAgents() error {
 		if err != nil {
 			a.Problem = err.Error()
 		} else {
-			i := cur.Info(offered)
+			i := readsShares(cur.Info(offered))
 			a.Description, a.Model, a.AsksForMore = i.Description, i.Model, i.AsksForMore
-			a.Skills, a.Tools, a.Servers = i.Skills, i.Tools, i.Servers
+			a.Skills, a.Tools, a.Servers, a.Shares = i.Skills, i.Tools, i.Servers, i.Shares
 		}
 		out = append(out, a)
 	}
 	for _, m := range snap.Peers {
 		for _, i := range m.Inventory.Agents {
 			out = append(out, agentJSON{Name: i.Name, Machine: m.Name, Description: i.Description, Model: i.Model,
-				AsksForMore: i.AsksForMore, Skills: i.Skills, Tools: i.Tools, Servers: i.Servers, Online: m.Reachable && !m.Incompatible})
+				AsksForMore: i.AsksForMore, Skills: i.Skills, Tools: i.Tools, Servers: i.Servers, Shares: i.Shares, Online: m.Reachable && !m.Incompatible})
 		}
 	}
 	if jsonOutput {

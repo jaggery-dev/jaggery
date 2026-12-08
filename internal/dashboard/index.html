@@ -730,7 +730,7 @@ function agentCard(a, m) {
   const used = activity.filter(e => e.model === "agent/" + a.name && e.status >= 200 && e.status < 300).length;
   const servers = a.servers || [];
   const uses = [];
-  if ((a.tools || []).some(t => SHARE_TOOLS.includes(t))) uses.push(`<span class="chip">shared folders, read only</span>`);
+  if ((a.tools || []).some(t => SHARE_TOOLS.includes(t))) uses.push(`<span class="chip">${(a.shares || []).length ? "shared folders " + esc(a.shares.join(", ")) : "shared folders"}, read only</span>`);
   servers.filter(sv => !sv.missing && (sv.tools || []).length).forEach(sv => uses.push(`<span class="chip">${esc(sv.name)}: ${esc(sv.tools.join(", "))}</span>`));
   const warns = [];
   servers.filter(sv => sv.missing).forEach(sv => warns.push(`<div class="m-warn">It names the server ${esc(sv.name)}, which isn't added on ${where}. On ${where}, run:</div>${well(`jag mcp add ${sv.name} <url>`)}`));
