@@ -23,7 +23,8 @@ var jsonOutput bool
 var jsonCommands = map[string]bool{
 	"status": true, "peers": true, "map": true, "models": true, "doctor": true,
 	"activity": true, "outbound": true, "share": true, "shares": true,
-	"files": true, "update": true, "ai": true,
+	"files": true, "update": true, "ai": true, "agent": true, "agents": true,
+	"mcp": true, "chat": true,
 }
 
 // takeJSONFlag removes --json from a command's arguments and says whether

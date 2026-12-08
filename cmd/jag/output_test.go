@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -194,5 +195,29 @@ func TestTakeJSONFlag(t *testing.T) {
 	args, ok := takeJSONFlag([]string{"log", "--json", "--share", "docs", "--", "--json"})
 	if !ok || strings.Join(args, " ") != "log --share docs -- --json" {
 		t.Fatalf("%v %v", args, ok)
+	}
+}
+
+// Every command docs/reference/json.md documents takes --json.
+func TestDocumentedJSONCommandsTakeJSON(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "docs", "reference", "json.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, line := range strings.Split(string(raw), "\n") {
+		rest, ok := strings.CutPrefix(line, "| `jag ")
+		if !ok {
+			continue
+		}
+		cmd, _, _ := strings.Cut(rest, " ")
+		cmd = strings.TrimRight(cmd, "`")
+		found++
+		if !jsonCommands[cmd] {
+			t.Errorf("json.md documents jag %s --json, which is refused: add %q to jsonCommands", cmd, cmd)
+		}
+	}
+	if found < 10 {
+		t.Fatalf("found only %d documented commands", found)
 	}
 }

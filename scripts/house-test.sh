@@ -334,6 +334,29 @@ echo "$answer" | grep -q 'no machine in the house has model \\"house-test-model\
 echo "ok: a1 passed a request for agent/kitchen to a$last over mTLS"
 on "$last" "$JAG" agent remove kitchen >/dev/null
 
+# ---- Scenario 3c: an MCP server for agents (house agents M4), written
+# without the Go SDK. Its tool that changes things isn't offered until a
+# person allows it, and a tool it adds later waits for jag mcp refresh.
+echo '[{"name":"forecast","description":"Tomorrow.","read_only":true},{"name":"set_light","description":"Porch light."}]' >"$WORK/mcp-tools.json"
+on "$last" python3 "$SCRIPTS/fake-mcp.py" serve 127.0.0.1 7995 "$WORK/mcp-tools.json" >/dev/null 2>&1 &
+mcp_up() { on "$last" "$JAG" mcp add weather http://127.0.0.1:7995/mcp >/dev/null 2>&1; }
+wait_for 20 "a$last adds the fake MCP server" mcp_up
+offered() { on "$last" "$JAG" mcp --json | jq -c '[.data.servers[0].offered[]]'; }
+[ "$(offered)" = '["forecast"]' ] || fail "a$last offers $(offered), not just the read-only forecast"
+echo "ok: a$last added an MCP server, offering only its read-only tool"
+printf -- '---\nname: weather\ndescription: Weather.\nmcpServers: weather\n---\nHelp.\n' >"$WORK/kitchen/agents/weather.md"
+rm "$WORK/kitchen/agents/kitchen.md"
+on "$last" "$JAG" agent add "$WORK/kitchen" | grep -q "server     weather: forecast" || fail "jag agent add on a$last didn't show the server's tool"
+on "$last" "$JAG" mcp allow weather set_light | grep -q "jag mcp disallow weather set_light" || fail "jag mcp allow didn't say how to undo it"
+[ "$(offered)" = '["forecast","set_light"]' ] || fail "after allow, a$last offers $(offered)"
+echo '[{"name":"forecast","description":"Tomorrow.","read_only":true},{"name":"set_light","description":"Porch light."},{"name":"alerts","read_only":true}]' >"$WORK/mcp-tools.json"
+[ "$(offered)" = '["forecast","set_light"]' ] || fail "a tool the server added was offered before refresh: $(offered)"
+on "$last" "$JAG" mcp refresh weather | grep -q "new, offered (read-only) *alerts" || fail "jag mcp refresh didn't show the new tool"
+[ "$(offered)" = '["forecast","alerts","set_light"]' ] || fail "after refresh, a$last offers $(offered)"
+echo "ok: a write tool waited for jag mcp allow, a new tool for jag mcp refresh"
+on "$last" "$JAG" agent remove weather >/dev/null
+on "$last" "$JAG" mcp remove weather >/dev/null
+
 # ---- Scenario 4: a machine beyond the local network (a cloud GPU box over a
 # VPN, say). It is routed to the house but hears no mDNS, so it joins with a
 # code sent to a1's address.

@@ -160,3 +160,37 @@ func TestLog(t *testing.T) {
 		t.Errorf("old day kept: %+v", got)
 	}
 }
+
+func TestCompareAndRefresh(t *testing.T) {
+	ro := func(n string) Tool { return Tool{Name: n, ReadOnly: true, Description: n} }
+	rw := func(n string) Tool { return Tool{Name: n, Description: n} }
+	s := Server{Name: "home", Tools: []Tool{ro("lights"), rw("set_light"), ro("temp"), rw("lock"), ro("old")}, Allowed: []string{"set_light", "lock"}}
+	if got := names(s.Offered()); !reflect.DeepEqual(got, []string{"lights", "set_light", "temp", "lock", "old"}) {
+		t.Fatalf("offered %v", got)
+	}
+	fresh := []Tool{ro("lights"), rw("set_light"), rw("temp"), ro("lock"), ro("new"), {Name: "lights2"}}
+	fresh[0].Description = "Lights, now with colours."
+	c := s.Compare(fresh)
+	want := Change{Added: []string{"new", "lights2"}, Removed: []string{"old"}, NowChanges: []string{"temp"}, NowReadOnly: []string{"lock"}, Described: []string{"lights"}}
+	if !reflect.DeepEqual(c, want) {
+		t.Errorf("compare %+v", c)
+	}
+	if s.Compare(s.Tools).Empty() != true {
+		t.Error("the same list differs")
+	}
+	gone := Server{Name: "home", Tools: s.Tools, Allowed: []string{"set_light", "unlock"}}
+	if got := gone.Refreshed(fresh).Allowed; !reflect.DeepEqual(got, []string{"set_light"}) {
+		t.Errorf("allowed after refresh %v", got)
+	}
+	if got := names(s.Refreshed(fresh).Offered()); !reflect.DeepEqual(got, []string{"lights", "set_light", "lock", "new"}) {
+		t.Errorf("offered after refresh %v", got)
+	}
+}
+
+func names(ts []Tool) []string {
+	var out []string
+	for _, t := range ts {
+		out = append(out, t.Name)
+	}
+	return out
+}
