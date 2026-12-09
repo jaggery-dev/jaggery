@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/http"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -84,7 +85,9 @@ type agentTools struct {
 	leftOut []string
 	// shares, when not nil, are the only shares it may read.
 	shares []string
-	app    string // for jag agent log
+	// asks are the agents it may ask with ask_agent, and what each does.
+	asks map[string]string
+	app  string // for jag agent log
 
 	// MCP servers added with jag mcp add: the tools offered, by the name the
 	// model sees, and the sessions opened on first use.
@@ -100,7 +103,9 @@ var agentCalls *mcpservers.Log
 
 // openAgentTools opens what the agent may use with model m. It returns nil
 // when there is nothing to offer, and the request goes to the model as it is.
-func openAgentTools(r *http.Request, cur agents.Current, m chatModel, fetched []string) *agentTools {
+// from is the agent that sent the request, if one did: an agent asked by
+// another can't ask agents in turn.
+func openAgentTools(r *http.Request, cur agents.Current, m chatModel, fetched []string, from string) *agentTools {
 	allowed := cur.Tools()
 	t := &agentTools{cur: cur}
 	share := slices.DeleteFunc(slices.Clone(allowed), func(n string) bool { return n == agents.UseSkill })
@@ -120,6 +125,9 @@ func openAgentTools(r *http.Request, cur agents.Current, m chatModel, fetched []
 		}
 	}
 	t.addServerTools(cur)
+	if from == "" {
+		t.addAskAgent(cur, m)
+	}
 	if len(fetched) > 0 {
 		t.offer = append(t.offer, chat.UseSkillTool)
 	}
@@ -160,6 +168,139 @@ func (t *agentTools) addServerTools(cur agents.Current) {
 		t.serverTools[full] = [2]string{server, name}
 		t.offer = append(t.offer, chat.Tool{Type: "function", Function: chat.ToolFunction{Name: full, Description: tool.Description, Parameters: toolParameters(tool.Schema)}})
 	}
+}
+
+// agentAsk sends a request to an agent in the house, as an app would, and
+// returns the status and the reply. Set when jag up starts; nil means agents
+// can't ask other agents.
+var agentAsk func(r *http.Request, name string, body []byte) (int, []byte)
+
+// listHouseAgents are the agents an agent may be offered to ask: every one
+// in the house now, so one added later is there on the next request.
+var listHouseAgents = func() []houseAgent { return houseAgents(loadHouse()) }
+
+// fromAgentField marks a request one agent sends another, so the agent
+// asked doesn't offer ask_agent, here or on another machine. It is taken off
+// before the request goes to the model. An app that sets it only takes the
+// tool away.
+const fromAgentField = "jaggery_from_agent"
+
+// takeFromAgent takes fromAgentField off a request: the agent that sent it,
+// or "".
+func takeFromAgent(body []byte) (string, []byte) {
+	var req map[string]json.RawMessage
+	if json.Unmarshal(body, &req) != nil {
+		return "", body
+	}
+	raw, ok := req[fromAgentField]
+	if !ok {
+		return "", body
+	}
+	delete(req, fromAgentField)
+	out, err := json.Marshal(req)
+	if err != nil {
+		return "", body
+	}
+	var from string
+	_ = json.Unmarshal(raw, &from)
+	if !agentNamePattern.MatchString(from) {
+		from = "agent" // still asked by one, so it can't ask in turn
+	}
+	return from, out
+}
+
+var agentNamePattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+
+// addAskAgent offers ask_agent when the agent's file names it: the agents
+// it may ask, with what each does, as the house has them now. A hosted model
+// asks only the agents its file names, since their answers go out with it.
+func (t *agentTools) addAskAgent(cur agents.Current, m chatModel) {
+	names, all, ok := cur.Asks()
+	if !ok || agentAsk == nil || (all && m.Hosted != "") {
+		return
+	}
+	var list []string
+	var b strings.Builder
+	t.asks = map[string]string{}
+	for _, a := range listHouseAgents() {
+		n := a.info.Name
+		if _, seen := t.asks[n]; seen || n == cur.Record.Name || (!all && !slices.Contains(names, n)) {
+			continue
+		}
+		t.asks[n] = a.info.Description
+		list = append(list, n)
+		fmt.Fprintf(&b, "\n- %s: %s", n, a.info.Description)
+	}
+	if len(list) == 0 {
+		t.asks = nil
+		return
+	}
+	desc := "Ask another agent in the house to do one task, and get its answer. It sees only the task, so put in everything it needs. " +
+		"Ask several at once when their tasks don't depend on each other. The agents:" + b.String()
+	params := map[string]any{"type": "object", "required": []string{"agent", "task"}, "properties": map[string]any{
+		"agent": map[string]any{"type": "string", "enum": list, "description": "The agent to ask."},
+		"task":  map[string]any{"type": "string", "description": "The task in full: what to do, and what to answer with."},
+	}}
+	t.offer = append(t.offer, chat.Tool{Type: "function", Function: chat.ToolFunction{Name: agents.AskAgent, Description: desc, Parameters: params}})
+}
+
+// ask runs ask_agent: the task goes to the agent as an app's request would,
+// and its answer comes back. Logged in jag agent log as server "agent".
+func (t *agentTools) ask(r *http.Request, args string) string {
+	var in struct {
+		Agent string `json:"agent"`
+		Task  string `json:"task"`
+	}
+	_ = json.Unmarshal([]byte(args), &in)
+	if _, ok := t.asks[in.Agent]; !ok {
+		names := make([]string, 0, len(t.asks))
+		for n := range t.asks {
+			names = append(names, n)
+		}
+		slices.Sort(names)
+		return fmt.Sprintf("There is no agent %q to ask. The agents: %s.", in.Agent, strings.Join(names, ", "))
+	}
+	if strings.TrimSpace(in.Task) == "" {
+		return fmt.Sprintf("Say what agent/%s should do: give the task.", in.Agent)
+	}
+	body, _ := json.Marshal(map[string]any{
+		"model":        agentPrefix + in.Agent,
+		"messages":     []map[string]string{{"role": "user", "content": in.Task}},
+		fromAgentField: t.cur.Record.Name,
+	})
+	start := time.Now()
+	status, out := agentAsk(r, in.Agent, body)
+	text, failed := askedReply(in.Agent, status, out)
+	if agentCalls != nil {
+		_ = agentCalls.Append(mcpservers.Call{At: start.UTC(), Agent: t.cur.Record.Name, App: t.app, Server: "agent", Tool: in.Agent,
+			Sent: len(in.Task), Got: len(text), MS: time.Since(start).Milliseconds(), Failed: failed})
+	}
+	return text
+}
+
+// askedReply is what an asked agent's reply says, for the model that asked.
+func askedReply(name string, status int, body []byte) (string, bool) {
+	if status != http.StatusOK {
+		var e struct {
+			Error struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		msg := strings.TrimSpace(string(body))
+		if json.Unmarshal(body, &e) == nil && e.Error.Message != "" {
+			msg = e.Error.Message
+		}
+		return fmt.Sprintf("agent/%s couldn't answer: %s", name, msg), true
+	}
+	var reply roundReply
+	if json.Unmarshal(body, &reply) != nil || len(reply.Choices) == 0 {
+		return fmt.Sprintf("agent/%s's answer couldn't be read.", name), true
+	}
+	text := strings.TrimSpace(reply.Choices[0].Message.Content)
+	if text == "" {
+		return fmt.Sprintf("agent/%s gave no answer.", name), true
+	}
+	return "agent/" + name + " answered:\n" + text, false
 }
 
 // callServer runs one of a server's tools, opening the server on first use,
@@ -249,6 +390,9 @@ func (t *agentTools) run(r *http.Request, call chat.ToolCall) string {
 			names = append(names, s.Name)
 		}
 		return fmt.Sprintf("There is no skill called %q. The skills are: %v.", in.Name, names)
+	}
+	if call.Function.Name == agents.AskAgent && t.asks != nil {
+		return t.ask(r, call.Function.Arguments)
 	}
 	if st, ok := t.serverTools[call.Function.Name]; ok {
 		return t.callServer(r, st[0], st[1], call.Function.Arguments)

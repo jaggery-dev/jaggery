@@ -110,7 +110,35 @@ func (c Current) Tools() []string {
 	if c.Writes() {
 		out = append(out, WriteFile)
 	}
+	if _, _, ok := c.Asks(); ok {
+		out = append(out, AskAgent)
+	}
 	return out
+}
+
+// Asks says whether the agent may ask other agents, and which: its tools
+// name ask_agent (Agent in Claude Code's names) now and named it when it was
+// added. all: every agent in the house; otherwise the agents its file names
+// now that were named when it was added.
+func (c Current) Asks() (names []string, all, ok bool) {
+	if !contains(c.Record.Tools, AskAgent) || !contains(c.Agent.Tools, AskAgent) || contains(c.Agent.Disallowed, AskAgent) {
+		return nil, false, false
+	}
+	switch {
+	case c.Record.Agents == nil && c.Agent.Agents == nil:
+		return nil, true, true
+	case c.Record.Agents == nil:
+		return c.Agent.Agents, false, true
+	case c.Agent.Agents == nil:
+		return c.Record.Agents, false, true // asks for more: what was added
+	}
+	names = []string{}
+	for _, n := range c.Agent.Agents {
+		if contains(c.Record.Agents, n) {
+			names = append(names, n)
+		}
+	}
+	return names, false, true
 }
 
 // Writes says whether the agent may write: its tools name write_file now

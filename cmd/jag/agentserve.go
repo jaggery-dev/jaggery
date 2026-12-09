@@ -134,11 +134,15 @@ func serveAgentHere(w http.ResponseWriter, r *http.Request, rec agents.Record, b
 	m, known := agentModelInfo(snap, model)
 	callsTools := known && agentCanCallTools(m)
 	prompt := cur.Instructions(callsTools && slices.Contains(cur.Tools(), agents.UseSkill))
+	from, body := takeFromAgent(body)
 	var tools *agentTools
 	if callsTools {
-		tools = openAgentTools(r, cur, m, prompt.Fetched)
+		tools = openAgentTools(r, cur, m, prompt.Fetched, from)
 		if tools != nil {
 			tools.app = requestApp(r)
+			if from != "" {
+				tools.app = agentPrefix + from
+			}
 		}
 	}
 	text := prompt.Text

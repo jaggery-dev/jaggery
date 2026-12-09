@@ -31,7 +31,10 @@ type Record struct {
 	Servers []string `json:"servers,omitempty"`
 	Tools   []string `json:"tools"`
 	// Shares are the shared folders it named; nil means it named none.
-	Shares  []string  `json:"shares,omitempty"`
+	Shares []string `json:"shares,omitempty"`
+	// Agents are the agents it named in Agent(...); nil means every agent,
+	// when its tools have ask_agent.
+	Agents  []string  `json:"agents,omitempty"`
 	AddedAt time.Time `json:"added_at"`
 }
 
@@ -131,7 +134,7 @@ func Add(dir, path string, now time.Time) (Pack, []Record, error) {
 	}
 	var added []Record
 	for _, a := range p.Agents {
-		r := Record{Name: a.Name, Path: abs, File: a.Path, Servers: a.Servers, Tools: a.Tools, Shares: a.Shares, AddedAt: now.UTC()}
+		r := Record{Name: a.Name, Path: abs, File: a.Path, Servers: a.Servers, Tools: a.Tools, Shares: a.Shares, Agents: a.Agents, AddedAt: now.UTC()}
 		if i, ok := byName[a.Name]; ok {
 			if list[i].Path != abs {
 				return Pack{}, nil, fmt.Errorf("an agent named %q is already added from %s: remove it first with jag agent remove %s", a.Name, list[i].Path, a.Name)
@@ -222,6 +225,18 @@ func moreThan(r Record, a Agent) []string {
 	for _, s := range a.Shares {
 		if !coversShare(r.Shares, s) {
 			more = append(more, "share "+s)
+		}
+	}
+	if contains(a.Tools, AskAgent) && contains(r.Tools, AskAgent) {
+		switch {
+		case r.Agents != nil && a.Agents == nil:
+			more = append(more, "every agent (the file no longer names the agents it asks)")
+		case r.Agents != nil:
+			for _, n := range a.Agents {
+				if !contains(r.Agents, n) {
+					more = append(more, "agent "+n)
+				}
+			}
 		}
 	}
 	if r.Tools != nil {

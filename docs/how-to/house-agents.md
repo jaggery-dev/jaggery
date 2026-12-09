@@ -52,7 +52,7 @@ Other fields Claude Code reads, such as `color` or `hooks`, are ignored.
 
 ## Tools
 
-An agent can read the house's shared folders ([shared folders](share-folders.md)), with the same read-only tools an MCP client gets: `list_shares`, `list_dir`, `read_file` and `search`. Claude Code's `Read`, `Grep`, `Glob` and `LS` mean the same ones; `Write` and `Edit` mean `write_file`, below. Other Claude Code tools, such as `Bash` or `WebSearch`, have no equivalent and are left out.
+An agent can read the house's shared folders ([shared folders](share-folders.md)), with the same read-only tools an MCP client gets: `list_shares`, `list_dir`, `read_file` and `search`. Claude Code's `Read`, `Grep`, `Glob` and `LS` mean the same ones; `Write` and `Edit` mean `write_file`, below, and `Agent` means `ask_agent` ([below](#agents-that-ask-other-agents)). Other Claude Code tools, such as `Bash` or `WebSearch`, have no equivalent and are left out.
 
 - Tools are offered only to models in the house whose runtime says they can call tools, with at least an 8k context. `jag models` shows both. A model that isn't loaded yet, so its context isn't known, gets them too. Any other model gets the instructions and skills, without tools.
 - **`shares` narrows the shared folders to the ones it names**, for any model. The agent is told only of those, and a call to any other share is refused. `shares:` with no names means none.
@@ -79,6 +79,27 @@ An agent can read the house's shared folders ([shared folders](share-folders.md)
 - With `read_file` alone, a model has to guess file names. Give it `search` or `list_dir` too (`Grep` or `Glob` in Claude Code's names). The agent is told which shares exist.
 - What `jag agent add` recorded is the most the agent can use. An edit to the file can narrow its tools and applies at once; to give it more, run `jag agent add` again. That includes a share or server it names that it didn't when it was added, or a share's whole folder where it named one file. `jag agent` marks an agent whose file asks for more.
 - Every read is in `jag files log`, under `agent/<name>`.
+
+## Agents that ask other agents
+
+An agent can hand tasks to the house's other agents, so one agent can break a request into parts and ask the right agent for each. It gets the `ask_agent` tool when its `tools` name `Agent` (`Task` and `ask_agent` mean the same), never by default:
+
+```markdown
+---
+name: orchestrator
+description: Breaks a request into tasks and asks the right agents.
+tools: Agent
+---
+Break the request into tasks. Ask the agent that fits each one, and put their answers together.
+```
+
+- **`Agent` alone means every agent in the house,** read again for each request: an agent added later, on any machine, can be asked at once. `Agent(kitchen, household)` names the only ones it may ask.
+- **The model is told each agent's name and description,** so a clear `description` is what gets an agent picked.
+- **An agent asked runs with only what it may reach itself:** its own shares, servers and tools. Asking it through another agent gives nothing more than an app asking it directly.
+- **An agent asked by another can't ask agents in turn.**
+- **On a hosted model, an agent asks only the agents its file names.** What they answer, which can come from the house's files, goes to the provider. `jag agent add` says so, and `jag outbound` keeps each request.
+- **Each ask is in `jag agent log`,** as server `agent` and the agent asked. The calls the asked agent makes are logged under it, with `agent/<name>` of the one that asked as the app.
+- The model asks one agent at a time. Each ask is a full answer from that agent, so a request that asks several takes a while before the app sees anything.
 
 ## MCP servers
 
