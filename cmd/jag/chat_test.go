@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -108,12 +109,14 @@ type fakeModel struct {
 	summary string
 	calls   []chat.ToolCall // asked for in turn, while tools are offered
 	offered []int           // how many tools each request offered
+	models  []string        // the model each request went to
 }
 
 func (f *fakeModel) Stream(ctx context.Context, model string, msgs []chat.Message, maxTokens int, tools []chat.Tool, delta func(string)) (chatReply, error) {
 	f.mu.Lock()
 	f.asked = append(f.asked, msgs)
 	f.offered = append(f.offered, len(tools))
+	f.models = append(f.models, model)
 	block := f.block
 	calls := f.calls
 	if len(tools) > 0 && len(calls) > 0 {
@@ -156,6 +159,15 @@ func testHouseChat(t *testing.T, context int) (*houseChat, *fakeModel, http.Hand
 	return hc, fake, hc.handler()
 }
 
+// latestThread is the most recently used thread.
+func latestThread(dir string) (chat.Conversation, error) {
+	list, err := chat.LoadThreads(dir)
+	if len(list) == 0 {
+		return chat.Conversation{}, errors.Join(chat.ErrNoThread, err)
+	}
+	return list[0], err
+}
+
 func chatDo(h http.Handler, method, path, body string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(method, houseChatPath+path, strings.NewReader(body)))
@@ -192,7 +204,7 @@ func TestHouseChatSend(t *testing.T) {
 	if len(turns) != 2 || turns[1].(map[string]any)["content"] != "Hello, Alex." || st["model"] != "qwen3:4b" || st["context"] != float64(8192) {
 		t.Errorf("state: %+v", st)
 	}
-	if c, _ := chat.LoadConversation(hc.dir); c.Ratios["qwen3:4b"] == 0 {
+	if chat.LoadSettings(hc.dir).Ratios["qwen3:4b"] == 0 {
 		t.Error("the runtime's token count didn't correct the estimate")
 	}
 	if chatDo(h, http.MethodPost, "send", `{"text":"  "}`).Code != http.StatusBadRequest {
@@ -207,7 +219,10 @@ func TestHouseChatBusyAndStop(t *testing.T) {
 	go func() { done <- chatDo(h, http.MethodPost, "send", `{"text":"Tell me a long story"}`) }()
 	for {
 		hc.mu.Lock()
-		busy := hc.run != nil && hc.run.partial.Len() > 0
+		busy := false
+		for _, run := range hc.runs {
+			busy = run.partial.Len() > 0
+		}
 		hc.mu.Unlock()
 		if busy {
 			break
@@ -223,7 +238,7 @@ func TestHouseChatBusyAndStop(t *testing.T) {
 	chatDo(h, http.MethodPost, "stop", "")
 	<-done
 	<-hc.compacted
-	c, _ := chat.LoadConversation(hc.dir)
+	c, _ := latestThread(hc.dir)
 	if len(c.Turns) != 2 || !c.Turns[1].Stopped || c.Turns[1].Content != "Hello" {
 		t.Errorf("a stopped answer is kept as far as it got: %+v", c.Turns)
 	}
@@ -271,9 +286,11 @@ func TestHouseChatSaveClearAndModel(t *testing.T) {
 	}
 	<-hc.compacted
 	chatDo(h, http.MethodPost, "clear", "")
-	c, _ := chat.LoadConversation(hc.dir)
-	if len(c.Turns) != 0 || c.Model != "qwen3:4b" {
-		t.Errorf("after clearing: %+v", c)
+	if list, _ := chat.LoadThreads(hc.dir); len(list) != 0 {
+		t.Errorf("after clearing, from a page before threads: %+v", list)
+	}
+	if s := chat.LoadSettings(hc.dir); s.Model != "qwen3:4b" {
+		t.Errorf("the model for new threads: %+v", s)
 	}
 	if _, err := os.Stat(saved.Path); err != nil {
 		t.Error("clearing the conversation deleted a saved chat")
@@ -293,7 +310,7 @@ func TestHouseChatSummarises(t *testing.T) {
 		}
 		<-hc.compacted
 	}
-	c, _ := chat.LoadConversation(hc.dir)
+	c, _ := latestThread(hc.dir)
 	if c.Summarised == 0 || c.Summary != fake.summary {
 		t.Fatalf("never summarised: %d turns, summarised %d", len(c.Turns), c.Summarised)
 	}
@@ -353,7 +370,7 @@ func TestHouseChatForwardsToItsMachine(t *testing.T) {
 	if fake.last()[len(fake.last())-1].Content != "Hello from the desktop" {
 		t.Error("the question didn't reach nas's model")
 	}
-	if c, _ := chat.LoadConversation(nasChat.dir); len(c.Turns) != 2 {
+	if c, _ := latestThread(nasChat.dir); len(c.Turns) != 2 {
 		t.Errorf("nas's conversation: %+v", c.Turns)
 	}
 	if _, err := os.Stat(filepath.Join(desktopDir, chatClaimFile)); !os.IsNotExist(err) {
@@ -458,7 +475,7 @@ func TestHouseChatReadsFolders(t *testing.T) {
 	if !strings.Contains(last[0].Content, chat.ToolInstructions) {
 		t.Error("the instructions don't mention the folders")
 	}
-	c, _ := chat.LoadConversation(hc.dir)
+	c, _ := latestThread(hc.dir)
 	turn := c.Turns[len(c.Turns)-1]
 	if len(turn.Looked) != 1 || turn.Looked[0] != "read_file recipes/pasta.md" {
 		t.Errorf("the answer doesn't say what it read: %+v", turn)
@@ -667,7 +684,7 @@ func TestHouseChatSkills(t *testing.T) {
 	if got := msgs[len(msgs)-1]; got.Role != "tool" || !strings.Contains(got.Content, "one shopping list") {
 		t.Errorf("use_skill didn't return the skill: %+v", got)
 	}
-	c, _ := chat.LoadConversation(hc.dir)
+	c, _ := latestThread(hc.dir)
 	if l := c.Turns[len(c.Turns)-1].Looked; len(l) != 1 || l[0] != "use_skill meal planner" {
 		t.Errorf("looked: %v", l)
 	}
@@ -752,7 +769,7 @@ func TestHouseChatKeepsFiles(t *testing.T) {
 	if got := ask("Undo again", toolCall("undo_last_change", `{}`)); !strings.Contains(got, "no change") {
 		t.Errorf("a second undo: %q", got)
 	}
-	c, _ := chat.LoadConversation(hc.dir)
+	c, _ := latestThread(hc.dir)
 	if l := c.Turns[1].Looked; len(l) != 1 || l[0] != "add_entry grocery: milk" {
 		t.Errorf("what the answer used: %v", l)
 	}

@@ -9,9 +9,9 @@ import (
 	"time"
 )
 
-// StateFile is the conversation's file in the state directory. It isn't in
-// the chat folder: that folder may be shared, and the conversation is only
-// the chat's working state.
+// StateFile is the one conversation's file from before threads. Migrate
+// turns it into the first thread; LoadConversation still reads it, for a
+// machine handing the chat over from an older build.
 const StateFile = "chat-conversation.json"
 
 // Turn is one message in the conversation.
@@ -50,20 +50,30 @@ func KeptResult(result string) string {
 	return string(r[:MaxKeptResult]) + "… (the rest isn't kept)"
 }
 
-// Conversation is the house's one conversation.
+// Conversation is one thread of the house chat (before threads, the one
+// conversation).
 type Conversation struct {
-	// Model is the house's choice for the next answer; empty for the default.
+	// ID names the thread's file; Title is how the list shows it.
+	ID      string    `json:"-"`
+	Title   string    `json:"title,omitempty"`
+	Created time.Time `json:"created,omitzero"`
+	Updated time.Time `json:"updated,omitzero"`
+	// Model is the thread's choice for the next answer; empty for the
+	// default.
 	Model string `json:"model,omitempty"`
 	Turns []Turn `json:"turns"`
 	// Summary stands for Turns[:Summarised] in requests; the page still
 	// shows every turn.
 	Summary    string `json:"summary,omitempty"`
 	Summarised int    `json:"summarised,omitempty"`
-	// Ratios are characters per token per model, learnt from runtimes.
+	// Ratios are characters per token per model, learnt from runtimes. Only
+	// the conversation from before threads has them; they are in Settings
+	// now.
 	Ratios map[string]float64 `json:"ratios,omitempty"`
 }
 
-// LoadConversation reads the conversation; no file is an empty one.
+// LoadConversation reads the conversation from before threads; no file is an
+// empty one.
 func LoadConversation(stateDir string) (Conversation, error) {
 	raw, err := os.ReadFile(filepath.Join(stateDir, StateFile))
 	if errors.Is(err, os.ErrNotExist) {
@@ -80,29 +90,6 @@ func LoadConversation(stateDir string) (Conversation, error) {
 		c.Summarised, c.Summary = 0, ""
 	}
 	return c, nil
-}
-
-// SaveConversation writes the conversation, swapped in by rename so a reader
-// never sees half a file.
-func SaveConversation(stateDir string, c Conversation) error {
-	raw, err := json.Marshal(c)
-	if err != nil {
-		return err
-	}
-	return writeAtomic(filepath.Join(stateDir, StateFile), raw)
-}
-
-// ClearConversation deletes what was said, and the summary of it. The model
-// choice and the learnt token ratios stay: they are settings, not content.
-func ClearConversation(stateDir string, c Conversation) error {
-	path := filepath.Join(stateDir, StateFile)
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if c.Model == "" && len(c.Ratios) == 0 {
-		return nil
-	}
-	return SaveConversation(stateDir, Conversation{Model: c.Model, Ratios: c.Ratios})
 }
 
 func writeAtomic(path string, raw []byte) error {

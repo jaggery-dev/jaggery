@@ -366,15 +366,30 @@ type houseChat struct {
 	providers func() []chatProvider
 	now       func() time.Time
 
-	api        http.Handler
-	mu         sync.Mutex // the conversation and memory files, and the fields below
-	ratios     *chat.Ratios
-	known      map[string]int
-	run        *chatRun
-	gen        int // bumps on clear, so a late answer or summary isn't kept
-	compacting bool
-	lastChange *chatChange   // the chat's last change to a file, for undo
-	compacted  chan struct{} // tests wait on it; nil otherwise
+	api    http.Handler
+	mu     sync.Mutex // the threads, settings and memory files, and the fields below
+	ratios *chat.Ratios
+	known  map[string]int
+	runs   map[string]*chatRun // the answers being written, by thread
+	// gen bumps when the chat steps down, gens[id] when a thread is
+	// deleted, so a late answer or summary isn't kept.
+	gen  int
+	gens map[string]int
+	// compacting names the thread being summarised; pending are the ones
+	// waiting for it.
+	compacting string
+	pending    map[string]bool
+	listed     map[string]listedThread // the list, kept in step with the files
+	lastChange *chatChange             // the chat's last change to a file, for undo
+	compacted  chan struct{}           // tests wait on it; nil otherwise
+}
+
+// listedThread is a thread's entry in the list, and the file it was read
+// from, so only files that changed are read again.
+type listedThread struct {
+	info chat.ThreadInfo
+	mod  time.Time
+	size int64
 }
 
 // chatRun is the answer being written now.
@@ -386,14 +401,86 @@ type chatRun struct {
 }
 
 func newHouseChat(dir string, call chatCaller, machines func() []house.Machine, providers func() []chatProvider) *houseChat {
-	c, _ := chat.LoadConversation(dir)
+	if _, err := chat.Migrate(dir, time.Now().UTC()); err != nil {
+		fmt.Printf("house chat: turning the conversation into the first thread: %v\n", err)
+	}
 	hc := &houseChat{dir: dir, call: call, machines: machines, providers: providers, now: time.Now,
-		ratios: chat.NewRatios(c.Ratios), known: map[string]int{}}
+		ratios: chat.NewRatios(chat.LoadSettings(dir).Ratios), known: map[string]int{},
+		runs: map[string]*chatRun{}, gens: map[string]int{}, pending: map[string]bool{}, listed: map[string]listedThread{}}
 	hc.api = hc.routes()
 	return hc
 }
 
 func (hc *houseChat) folder() string { return chat.FolderPath(hc.dir) }
+
+// threads lists every thread, most recently used first, reading only the
+// files that changed since last time; hc.mu must be held. A thread's file
+// can change outside the agent (jag chat here), so the list isn't trusted
+// on its own.
+func (hc *houseChat) threads() []chat.ThreadInfo {
+	entries, _ := os.ReadDir(filepath.Join(hc.dir, chat.ThreadsDir))
+	seen := map[string]bool{}
+	var out []chat.ThreadInfo
+	for _, e := range entries {
+		id, ok := strings.CutSuffix(e.Name(), ".json")
+		if e.IsDir() || !ok || !chat.ValidThreadID(id) {
+			continue
+		}
+		fi, err := e.Info()
+		if err != nil {
+			continue
+		}
+		seen[id] = true
+		l, ok := hc.listed[id]
+		if !ok || !l.mod.Equal(fi.ModTime()) || l.size != fi.Size() {
+			c, err := chat.LoadThread(hc.dir, id)
+			if err != nil {
+				continue
+			}
+			l = listedThread{info: c.Info(), mod: fi.ModTime(), size: fi.Size()}
+			hc.listed[id] = l
+		}
+		out = append(out, l.info)
+	}
+	for id := range hc.listed {
+		if !seen[id] {
+			delete(hc.listed, id)
+		}
+	}
+	chat.SortInfos(out)
+	return out
+}
+
+// thread loads the thread id names; an empty id is the most recently used.
+// chat.ErrNoThread when there is none. hc.mu must be held.
+func (hc *houseChat) thread(id string) (chat.Conversation, error) {
+	if id == "" {
+		list := hc.threads()
+		if len(list) == 0 {
+			return chat.Conversation{}, chat.ErrNoThread
+		}
+		id = list[0].ID
+	}
+	return chat.LoadThread(hc.dir, id)
+}
+
+// newThread is a thread not yet on disk, with the model picked for new
+// threads unless model is given. hc.mu must be held.
+func (hc *houseChat) newThread(model string) chat.Conversation {
+	now := hc.now().UTC()
+	if model == "" {
+		model = chat.LoadSettings(hc.dir).Model
+	}
+	return chat.Conversation{ID: chat.NewThreadID(now), Created: now, Updated: now, Model: model}
+}
+
+// saveRatios keeps what was learnt about each model's tokens; hc.mu must be
+// held.
+func (hc *houseChat) saveRatios() error {
+	s := chat.LoadSettings(hc.dir)
+	s.Ratios = hc.ratios.Snapshot()
+	return chat.SaveSettings(hc.dir, s)
+}
 
 // models lists what the chat can use; hc.mu must be held.
 func (hc *houseChat) models() []chatModel {
@@ -454,10 +541,13 @@ func (hc *houseChat) handler() http.Handler { return hc.api }
 func (hc *houseChat) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+houseChatPath+"state", hc.state)
+	mux.HandleFunc("GET "+houseChatPath+"threads", hc.search)
 	mux.HandleFunc("POST "+houseChatPath+"send", hc.send)
 	mux.HandleFunc("POST "+houseChatPath+"stop", hc.stop)
 	mux.HandleFunc("POST "+houseChatPath+"model", hc.setModel)
-	mux.HandleFunc("POST "+houseChatPath+"clear", hc.clear)
+	mux.HandleFunc("POST "+houseChatPath+"rename", hc.rename)
+	mux.HandleFunc("POST "+houseChatPath+"delete", hc.delete)
+	mux.HandleFunc("POST "+houseChatPath+"clear", hc.delete) // pages from before threads
 	mux.HandleFunc("POST "+houseChatPath+"save", hc.save)
 	mux.HandleFunc("POST "+houseChatPath+"memory/add", hc.memoryAdd)
 	mux.HandleFunc("POST "+houseChatPath+"memory/delete", hc.memoryDelete)
@@ -476,8 +566,20 @@ func chatError(w http.ResponseWriter, status int, msg string) {
 	chatJSON(w, status, map[string]string{"error": msg})
 }
 
+// threadError answers a thread that can't be loaded.
+func threadError(w http.ResponseWriter, err error) {
+	if errors.Is(err, chat.ErrNoThread) {
+		chatError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	chatError(w, http.StatusInternalServerError, err.Error())
+}
+
 func readChatBody(w http.ResponseWriter, r *http.Request, v any) bool {
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4*maxChatMessage)).Decode(v); err != nil {
+	if r.ContentLength == 0 {
+		return true // an empty body is an empty request
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4*maxChatMessage)).Decode(v); err != nil && !errors.Is(err, io.EOF) {
 		chatError(w, http.StatusBadRequest, "reading the request: "+err.Error())
 		return false
 	}
@@ -489,6 +591,9 @@ type chatShare struct {
 	Writable bool   `json:"writable"`
 }
 
+// state is the thread asked for (?thread=<id>; none is the most recently
+// used), the list, memory and models. With ?thread=new, no thread: what a
+// new one would start with.
 func (hc *houseChat) state(w http.ResponseWriter, r *http.Request) {
 	skillsCtx, cancelSkills := context.WithTimeout(r.Context(), 10*time.Second)
 	skills := hc.houseSkills(skillsCtx)
@@ -496,16 +601,32 @@ func (hc *houseChat) state(w http.ResponseWriter, r *http.Request) {
 	hc.mu.Lock()
 	defer hc.mu.Unlock()
 	_ = os.MkdirAll(hc.folder(), 0o700) // so `jag share add` finds it
-	c, err := chat.LoadConversation(hc.dir)
-	if err != nil {
-		chatError(w, http.StatusInternalServerError, err.Error())
-		return
+	want := r.URL.Query().Get("thread")
+	var c chat.Conversation
+	if want != "new" {
+		var err error
+		c, err = hc.thread(want)
+		switch {
+		case errors.Is(err, chat.ErrNoThread):
+			c = chat.Conversation{}
+		case err != nil:
+			chatError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if c.ID == "" {
+		c.Model = chat.LoadSettings(hc.dir).Model
 	}
 	facts, err := chat.ReadMemory(hc.folder())
 	if err != nil {
 		chatError(w, http.StatusInternalServerError, "reading memory: "+err.Error())
 		return
 	}
+	answering := make([]string, 0, len(hc.runs))
+	for id := range hc.runs {
+		answering = append(answering, id)
+	}
+	sort.Strings(answering)
 	models := hc.models()
 	m, gone, ok := pick(c, models)
 	out := map[string]any{
@@ -514,8 +635,15 @@ func (hc *houseChat) state(w http.ResponseWriter, r *http.Request) {
 		"memory":     nonNil(facts),
 		"models":     nonNil(models),
 		"folder":     hc.folder(),
-		"compacting": hc.compacting,
+		"compacting": c.ID != "" && hc.compacting == c.ID,
 		"skills":     nonNil(skills),
+		"threads":    nonNil(hc.threads()),
+		"answering":  answering,
+	}
+	if c.ID != "" {
+		out["thread"] = c.Info()
+	} else if want != "" && want != "new" {
+		out["thread_gone"] = want
 	}
 	if gone != "" {
 		out["model_gone"] = gone
@@ -551,13 +679,39 @@ func (hc *houseChat) state(w http.ResponseWriter, r *http.Request) {
 			out["seen_from"] = req.First
 		}
 	}
-	if hc.run != nil {
-		out["busy"] = map[string]any{"model": hc.run.model, "partial": hc.run.partial.String(), "looked": slices.Clone(hc.run.looked)}
+	if run := hc.runs[c.ID]; c.ID != "" && run != nil {
+		out["busy"] = map[string]any{"model": run.model, "partial": run.partial.String(), "looked": slices.Clone(run.looked)}
 	}
 	if s, ok := sharedAs(hc.dir, hc.folder()); ok {
 		out["share"] = s
 	}
 	chatJSON(w, http.StatusOK, out)
+}
+
+// maxFound is the most threads a search lists.
+const maxFound = 100
+
+// search lists the threads with every word of ?q= in their title or turns,
+// most recently used first.
+func (hc *houseChat) search(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query().Get("q")
+	hc.mu.Lock()
+	all, err := chat.LoadThreads(hc.dir)
+	hc.mu.Unlock()
+	if err != nil && len(all) == 0 {
+		chatError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	found := []chat.ThreadInfo{}
+	for _, c := range all {
+		if chat.Matches(c, q) {
+			found = append(found, c.Info())
+			if len(found) == maxFound {
+				break
+			}
+		}
+	}
+	chatJSON(w, http.StatusOK, map[string]any{"threads": found})
 }
 
 func nonNil[T any](s []T) []T {
@@ -585,9 +739,15 @@ func sharedAs(dir, folder string) (chatShare, bool) {
 	return chatShare{}, false
 }
 
+// send answers a message in a thread. With new, it starts a thread, with
+// model if given; with no thread, it goes to the most recently used one (a
+// page from before threads), or starts one when there is none.
 func (hc *houseChat) send(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Text string `json:"text"`
+		Thread string `json:"thread"`
+		New    bool   `json:"new"`
+		Model  string `json:"model"`
+		Text   string `json:"text"`
 	}
 	if !readChatBody(w, r, &in) {
 		return
@@ -607,15 +767,26 @@ func (hc *houseChat) send(w http.ResponseWriter, r *http.Request) {
 	cancelSkills()
 
 	hc.mu.Lock()
-	if hc.run != nil {
-		hc.mu.Unlock()
-		chatError(w, http.StatusConflict, "someone else is asking: wait for the answer, or press Stop")
-		return
+	var (
+		c   chat.Conversation
+		err error
+	)
+	if in.New {
+		c = hc.newThread(in.Model)
+	} else {
+		c, err = hc.thread(in.Thread)
+		if errors.Is(err, chat.ErrNoThread) && in.Thread == "" {
+			c, err = hc.newThread(""), nil
+		}
 	}
-	c, err := chat.LoadConversation(hc.dir)
 	if err != nil {
 		hc.mu.Unlock()
-		chatError(w, http.StatusInternalServerError, err.Error())
+		threadError(w, err)
+		return
+	}
+	if hc.runs[c.ID] != nil {
+		hc.mu.Unlock()
+		chatError(w, http.StatusConflict, "someone else is asking in this thread: wait for the answer, press Stop, or start a new thread")
 		return
 	}
 	facts, err := chat.ReadMemory(hc.folder())
@@ -636,7 +807,12 @@ func (hc *houseChat) send(w http.ResponseWriter, r *http.Request) {
 	}
 	b := chat.Plan(m.Context, m.MaxReply)
 	ratio := hc.ratios.Get(m.ID)
-	c.Turns = append(c.Turns, chat.Turn{Role: "user", Content: text, At: hc.now().UTC()})
+	now := hc.now().UTC()
+	if c.Title == "" {
+		c.Title = chat.Title(text)
+	}
+	c.Turns = append(c.Turns, chat.Turn{Role: "user", Content: text, At: now})
+	c.Updated = now
 
 	// The shared folders, for this answer only: what the model reads isn't
 	// kept in the conversation, so it doesn't fill the context later.
@@ -679,7 +855,7 @@ func (hc *houseChat) send(w http.ResponseWriter, r *http.Request) {
 		chatError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	if err := chat.SaveConversation(hc.dir, c); err != nil {
+	if err := chat.SaveThread(hc.dir, c); err != nil {
 		hc.mu.Unlock()
 		chatError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -688,8 +864,9 @@ func (hc *houseChat) send(w http.ResponseWriter, r *http.Request) {
 	// answer coming, and Stop from any page ends it.
 	ctx, cancel := context.WithTimeout(context.Background(), chatAnswerLimit)
 	run := &chatRun{cancel: cancel, model: m.ID}
-	hc.run = run
-	gen := hc.gen
+	id := c.ID
+	hc.runs[id] = run
+	gen, tgen := hc.gen, hc.gens[id]
 	hc.mu.Unlock()
 	defer cancel()
 
@@ -704,7 +881,7 @@ func (hc *houseChat) send(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 		}
 	}
-	event("start", map[string]any{"model": m.ID, "seen_from": req.First})
+	event("start", map[string]any{"model": m.ID, "seen_from": req.First, "thread": c.Info()})
 
 	delta := func(piece string) {
 		hc.mu.Lock()
@@ -762,10 +939,10 @@ func (hc *houseChat) send(w http.ResponseWriter, r *http.Request) {
 	stopped := err != nil
 
 	hc.mu.Lock()
-	hc.run = nil
-	if gen != hc.gen {
+	delete(hc.runs, id)
+	if gen != hc.gen || tgen != hc.gens[id] {
 		hc.mu.Unlock()
-		event("error", map[string]string{"error": "the conversation was cleared"})
+		event("error", map[string]string{"error": "the thread was deleted"})
 		return
 	}
 	if prompt > 0 {
@@ -775,20 +952,26 @@ func (hc *houseChat) send(w http.ResponseWriter, r *http.Request) {
 			chars += len([]rune(string(raw)))
 		}
 		hc.ratios.Observe(m.ID, chars, prompt)
+		if err := hc.saveRatios(); err != nil {
+			fmt.Printf("house chat: keeping what was learnt about %s: %v\n", m.ID, err)
+		}
 	}
-	c, _ = chat.LoadConversation(hc.dir)
-	c.Ratios = hc.ratios.Snapshot()
-	var turn *chat.Turn
-	if strings.TrimSpace(answer) != "" {
+	c, loadErr := chat.LoadThread(hc.dir, id)
+	var (
+		turn    *chat.Turn
+		saveErr = loadErr
+	)
+	if loadErr == nil && strings.TrimSpace(answer) != "" {
 		c.Turns = append(c.Turns, chat.Turn{Role: "assistant", Content: answer, At: hc.now().UTC(), Model: m.ID, Stopped: stopped, Looked: looked, Tools: uses})
+		c.Updated = hc.now().UTC()
 		turn = &c.Turns[len(c.Turns)-1]
+		saveErr = chat.SaveThread(hc.dir, c)
 	}
-	saveErr := chat.SaveConversation(hc.dir, c)
 	hc.mu.Unlock()
 
 	switch {
 	case saveErr != nil:
-		event("error", map[string]string{"error": "saving the conversation: " + saveErr.Error()})
+		event("error", map[string]string{"error": "saving the thread: " + saveErr.Error()})
 	case err != nil && turn == nil:
 		msg := err.Error()
 		if errors.Is(err, context.Canceled) {
@@ -798,13 +981,23 @@ func (hc *houseChat) send(w http.ResponseWriter, r *http.Request) {
 	default:
 		event("done", map[string]any{"turn": turn})
 	}
-	go hc.compact()
+	go hc.compact(id)
 }
 
+// stop ends the answer in a thread; with no thread, every answer (a page
+// from before threads, which had only one).
 func (hc *houseChat) stop(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Thread string `json:"thread"`
+	}
+	if !readChatBody(w, r, &in) {
+		return
+	}
 	hc.mu.Lock()
-	if hc.run != nil {
-		hc.run.cancel()
+	for id, run := range hc.runs {
+		if in.Thread == "" || in.Thread == id {
+			run.cancel()
+		}
 	}
 	hc.mu.Unlock()
 	chatJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -854,38 +1047,53 @@ func fitToolResult(result string, room int, ratio float64) string {
 // thinking matches a reasoning model's thoughts written into its answer.
 var thinking = regexp.MustCompile(`(?s)<think>.*?</think>`)
 
-// compact folds older turns into the summary, one summarising request at a
-// time, until the conversation no longer needs it. It runs after an answer;
-// a new message arriving meanwhile is built without those turns instead.
-func (hc *houseChat) compact() {
+// compact folds a thread's older turns into its summary, one summarising
+// request at a time for the whole chat, until the thread no longer needs
+// it. It runs after an answer; a new message arriving meanwhile is built
+// without those turns instead. A thread asked for while another is being
+// summarised waits its turn.
+func (hc *houseChat) compact(id string) {
 	defer func() {
 		if hc.compacted != nil {
 			hc.compacted <- struct{}{}
 		}
 	}()
+	if id == "" {
+		return
+	}
+	hc.mu.Lock()
+	hc.pending[id] = true
+	if hc.compacting != "" {
+		hc.mu.Unlock()
+		return
+	}
 	for {
-		hc.mu.Lock()
-		if hc.compacting {
+		next := ""
+		for p := range hc.pending {
+			if next == "" || p < next {
+				next = p
+			}
+		}
+		delete(hc.pending, next)
+		hc.compacting = next
+		if next == "" {
 			hc.mu.Unlock()
 			return
 		}
-		c, err := chat.LoadConversation(hc.dir)
+		c, err := chat.LoadThread(hc.dir, next)
 		facts, _ := chat.ReadMemory(hc.folder())
 		m, _, ok := pick(c, hc.models())
 		if err != nil || !ok {
-			hc.mu.Unlock()
-			return
+			continue
 		}
 		b := chat.Plan(m.Context, m.MaxReply)
 		ratio := hc.ratios.Get(m.ID)
 		step, need := chat.NextCompaction(c, chat.MemoryTokens(facts, ratio), b, ratio)
 		if !need {
-			hc.mu.Unlock()
-			return
+			continue
 		}
 		msgs := chat.SummaryRequest(c.Summary, c.Turns[step.From:step.Upto], b, ratio)
-		gen := hc.gen
-		hc.compacting = true
+		gen, tgen := hc.gen, hc.gens[next]
 		hc.mu.Unlock()
 
 		ctx, cancel := context.WithTimeout(context.Background(), chatAnswerLimit)
@@ -894,31 +1102,30 @@ func (hc *houseChat) compact() {
 		summary := strings.TrimSpace(thinking.ReplaceAllString(reply.Text, ""))
 
 		hc.mu.Lock()
-		hc.compacting = false
-		if err != nil || summary == "" || gen != hc.gen {
-			hc.mu.Unlock()
+		if err != nil || summary == "" || gen != hc.gen || tgen != hc.gens[next] {
 			if err != nil {
 				fmt.Printf("house chat: summarising older turns with %s failed: %v\n", m.ID, err)
 			}
-			return
+			continue
 		}
-		c, err = chat.LoadConversation(hc.dir)
+		c, err = chat.LoadThread(hc.dir, next)
 		if err != nil || c.Summarised != step.From || len(c.Turns) < step.Upto {
-			hc.mu.Unlock()
-			return
+			continue
 		}
 		c.Summary, c.Summarised = summary, step.Upto
-		err = chat.SaveConversation(hc.dir, c)
-		hc.mu.Unlock()
-		if err != nil {
-			return
+		if chat.SaveThread(hc.dir, c) == nil {
+			hc.pending[next] = true // until it no longer needs it
 		}
 	}
 }
 
+// setModel picks the model for a thread, and for threads started after it.
+// Thread "new" is only for new threads; no thread is the most recently used
+// (a page from before threads).
 func (hc *houseChat) setModel(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Model string `json:"model"`
+		Thread string `json:"thread"`
+		Model  string `json:"model"`
 	}
 	if !readChatBody(w, r, &in) {
 		return
@@ -929,42 +1136,112 @@ func (hc *houseChat) setModel(w http.ResponseWriter, r *http.Request) {
 		chatError(w, http.StatusBadRequest, fmt.Sprintf("%s isn't a model the chat can use: see the list on the page", in.Model))
 		return
 	}
-	c, err := chat.LoadConversation(hc.dir)
-	if err != nil {
+	s := chat.LoadSettings(hc.dir)
+	s.Model = in.Model
+	if err := chat.SaveSettings(hc.dir, s); err != nil {
 		chatError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// A smaller model may need a shorter summary; with no thread there is
+	// nothing to summarise, and compact says so at once.
+	var c chat.Conversation
+	defer func() { go hc.compact(c.ID) }()
+	if in.Thread == "new" {
+		chatJSON(w, http.StatusOK, map[string]string{"model": in.Model})
+		return
+	}
+	c, err := hc.thread(in.Thread)
+	if errors.Is(err, chat.ErrNoThread) && in.Thread == "" {
+		chatJSON(w, http.StatusOK, map[string]string{"model": in.Model})
+		return
+	}
+	if err != nil {
+		threadError(w, err)
+		return
+	}
 	c.Model = in.Model
-	if err := chat.SaveConversation(hc.dir, c); err != nil {
+	if err := chat.SaveThread(hc.dir, c); err != nil {
 		chatError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	chatJSON(w, http.StatusOK, map[string]string{"model": in.Model})
-	go hc.compact() // a smaller model may need a shorter summary
 }
 
-func (hc *houseChat) clear(w http.ResponseWriter, r *http.Request) {
+func (hc *houseChat) rename(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Thread string `json:"thread"`
+		Title  string `json:"title"`
+	}
+	if !readChatBody(w, r, &in) {
+		return
+	}
+	title, err := chat.CleanTitle(in.Title)
+	if err != nil {
+		chatError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	hc.mu.Lock()
 	defer hc.mu.Unlock()
-	if hc.run != nil {
-		hc.run.cancel()
+	c, err := chat.LoadThread(hc.dir, in.Thread)
+	if err != nil {
+		threadError(w, err)
+		return
 	}
-	hc.gen++
-	c, _ := chat.LoadConversation(hc.dir)
-	c.Ratios = hc.ratios.Snapshot()
-	if err := chat.ClearConversation(hc.dir, c); err != nil {
+	c.Title = title
+	if err := chat.SaveThread(hc.dir, c); err != nil {
 		chatError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	chatJSON(w, http.StatusOK, c.Info())
+}
+
+// delete deletes a thread from disk, ending its answer; with no thread, the
+// most recently used (Clear, on a page from before threads).
+func (hc *houseChat) delete(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Thread string `json:"thread"`
+	}
+	if !readChatBody(w, r, &in) {
+		return
+	}
+	hc.mu.Lock()
+	defer hc.mu.Unlock()
+	c, err := hc.thread(in.Thread)
+	if errors.Is(err, chat.ErrNoThread) && in.Thread == "" {
+		chatJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
+	if err != nil {
+		threadError(w, err)
+		return
+	}
+	if run := hc.runs[c.ID]; run != nil {
+		run.cancel()
+	}
+	hc.gens[c.ID]++
+	if err := chat.DeleteThread(hc.dir, c.ID); err != nil {
+		threadError(w, err)
 		return
 	}
 	chatJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (hc *houseChat) save(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Thread string `json:"thread"`
+	}
+	if !readChatBody(w, r, &in) {
+		return
+	}
 	hc.mu.Lock()
 	defer hc.mu.Unlock()
-	c, err := chat.LoadConversation(hc.dir)
+	c, err := hc.thread(in.Thread)
+	if errors.Is(err, chat.ErrNoThread) && in.Thread == "" {
+		chatError(w, http.StatusBadRequest, "there is nothing to save yet")
+		return
+	}
 	if err != nil {
-		chatError(w, http.StatusInternalServerError, err.Error())
+		threadError(w, err)
 		return
 	}
 	name, err := chat.SaveChat(hc.folder(), c.Turns, hc.now())
@@ -977,7 +1254,8 @@ func (hc *houseChat) save(w http.ResponseWriter, r *http.Request) {
 
 func (hc *houseChat) memoryAdd(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Text string `json:"text"`
+		Thread string `json:"thread"`
+		Text   string `json:"text"`
 	}
 	if !readChatBody(w, r, &in) {
 		return
@@ -998,7 +1276,12 @@ func (hc *houseChat) memoryAdd(w http.ResponseWriter, r *http.Request) {
 		chatJSON(w, http.StatusOK, map[string]string{"fact": f})
 		return
 	}
-	c, _ := chat.LoadConversation(hc.dir)
+	// Memory goes into every thread; it must fit the model of the one in
+	// view, or of new threads.
+	c, err := hc.thread(in.Thread)
+	if err != nil {
+		c = chat.Conversation{Model: chat.LoadSettings(hc.dir).Model}
+	}
 	if m, _, ok := pick(c, hc.models()); ok {
 		b := chat.Plan(m.Context, m.MaxReply)
 		if n := chat.MemoryTokens(append(facts, f), hc.ratios.Get(m.ID)); n > b.Memory {
