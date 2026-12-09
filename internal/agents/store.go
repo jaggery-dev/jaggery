@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // File is the agents' file in the state directory: the agents a person
@@ -51,6 +52,9 @@ type Info struct {
 	// AsksForMore is Current.AsksForMore: what its file asks for beyond
 	// what was added.
 	AsksForMore []string `json:"asks_for_more,omitempty"`
+	// PromptChars is how long the instructions and skills it puts before an
+	// app's messages are, at most, so an app can leave room for them.
+	PromptChars int `json:"prompt_chars,omitempty"`
 }
 
 // ServerInfo is one MCP server an agent names, and the tools of it the
@@ -265,7 +269,8 @@ func Infos(dir string, offered map[string][]string) []Info {
 // added on this machine, the tools agents may be offered.
 func (c Current) Info(offered map[string][]string) Info {
 	i := Info{Name: c.Agent.Name, Description: c.Agent.Description, Model: c.Agent.Model,
-		Skills: c.Agent.Skills, Tools: c.Tools(), AsksForMore: c.AsksForMore}
+		Skills: c.Agent.Skills, Tools: c.Tools(), AsksForMore: c.AsksForMore,
+		PromptChars: utf8.RuneCountInString(c.Instructions(true).Text)}
 	if names, all := c.Shares(); !all {
 		i.Shares = names
 	}

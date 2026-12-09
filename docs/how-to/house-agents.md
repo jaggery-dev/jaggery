@@ -121,7 +121,7 @@ The AI page at `jaggery.local` lists every agent in the house: the machine it is
 
 ## Use it from an app
 
-Pick `agent/kitchen` as the model, on any machine's `http://ai.local/v1`. It is listed in `/v1/models`. The agent's instructions and skills go before the app's own messages; the app's other settings are kept.
+On the page, pick `agent/kitchen` under **Agents** in the Chat tab's model list ([house chat](house-chat.md#agents)). In any other app, pick `agent/kitchen` as the model, on any machine's `http://ai.local/v1`. It is listed in `/v1/models`. The agent's instructions and skills go before the app's own messages; the app's other settings are kept.
 
 When the agent has tools, the machine holding it runs them before the app sees anything: it sends the request to the model, runs the tools the model asks for, and sends the results back, until the model answers. The app then gets the answer whole, or as a stream if it asked for one. Next to it is a `jaggery` field naming what the agent looked at, which apps ignore:
 

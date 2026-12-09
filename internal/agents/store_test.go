@@ -45,6 +45,9 @@ func TestAddListRemove(t *testing.T) {
 	infos := Infos(state, map[string][]string{"weather": {"forecast", "alerts"}})
 	want0 := Info{Name: "kitchen", Description: "Plans meals.", Model: "qwen3:8b", Skills: []string{"meal-plan"},
 		Tools: []string{"read_file"}, Servers: []ServerInfo{{Name: "weather", Tools: []string{"forecast"}}}}
+	if len(infos) == 2 && infos[1].PromptChars > 0 {
+		want0.PromptChars = infos[1].PromptChars // TestInfoPromptChars checks it
+	}
 	if len(infos) != 2 || !reflect.DeepEqual(infos[1], want0) {
 		t.Errorf("infos %#v", infos)
 	}
@@ -397,5 +400,14 @@ func TestWrites(t *testing.T) {
 		if err != nil || !reflect.DeepEqual(a.Tools, []string{"read_file", WriteFile}) {
 			t.Errorf("%s: %v, %v", name, a.Tools, err)
 		}
+	}
+}
+
+func TestInfoPromptChars(t *testing.T) {
+	cur := Current{Agent: Agent{Name: "kitchen", Instructions: "Plan the week's meals."},
+		Skills: []Skill{{Name: "shopping", Description: "Keeps the list", Body: "Add items at the bottom."}}}
+	i := cur.Info(nil)
+	if want := len([]rune(cur.Instructions(true).Text)); i.PromptChars != want || want <= len("Plan the week's meals.") {
+		t.Errorf("prompt chars %d, want %d with the skill", i.PromptChars, want)
 	}
 }

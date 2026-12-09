@@ -26,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jaggery-dev/jaggery/internal/agents"
 	"github.com/jaggery-dev/jaggery/internal/chat"
 	"github.com/jaggery-dev/jaggery/internal/home"
 	"github.com/jaggery-dev/jaggery/internal/house"
@@ -113,7 +114,15 @@ type chatModel struct {
 	Machines []string `json:"machines,omitempty"`
 	// Tools: its runtime says it can call tools.
 	Tools bool `json:"tools,omitempty"`
-	size  uint64
+	// Agent is set when this is an agent, agent/<name>: what it says it
+	// does. Its context, reply cap, and Hosted and Loaded are its model's.
+	Agent *chatAgent `json:"agent,omitempty"`
+	// base is the model an agent runs on; prompt the characters it puts in
+	// front of the chat's messages, and tools how many tools it brings.
+	base   string
+	prompt int
+	tools  int
+	size   uint64
 	// guessed: no runtime has said the context yet (the model isn't
 	// loaded), so Context is UnknownContext.
 	guessed bool
@@ -190,6 +199,71 @@ func chatModels(machines []house.Machine, providers []chatProvider, known map[st
 		}
 	}
 	return out
+}
+
+// chatAgent is an agent as the chat's picker shows it.
+type chatAgent struct {
+	Description string `json:"description,omitempty"`
+}
+
+// houseAgent is an agent in the house and the machine that has it.
+type houseAgent struct {
+	info    agents.Info
+	machine string
+}
+
+// withAgents adds the house's agents after the models. Each plans with the
+// context of the model it runs on, or of the house's default model when its
+// file names none; a model the chat doesn't know is planned at the context
+// for a model not yet loaded.
+func withAgents(models []chatModel, list []houseAgent) []chatModel {
+	out := models
+	def, hasDefault := defaultChatModel(models)
+	seen := map[string]bool{}
+	for _, a := range list {
+		id := agentPrefix + a.info.Name
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		cm := chatModel{ID: id, Agent: &chatAgent{Description: a.info.Description}, Machines: []string{a.machine},
+			base: a.info.Model, prompt: a.info.PromptChars, Context: chat.UnknownContext, guessed: true}
+		for _, s := range a.info.Servers {
+			cm.tools += len(s.Tools)
+		}
+		cm.tools += len(a.info.Tools)
+		if cm.base == "" && hasDefault {
+			cm.base = def.ID
+		}
+		if i := slices.IndexFunc(models, func(m chatModel) bool { return m.ID == cm.base }); i >= 0 {
+			m := models[i]
+			cm.Context, cm.MaxReply, cm.Hosted, cm.Loaded, cm.guessed = m.Context, m.MaxReply, m.Hosted, m.Loaded, m.guessed
+		}
+		out = append(out, cm)
+	}
+	return out
+}
+
+// toolAhead is the room kept for each of an agent's tools' definitions.
+const toolAhead = 150
+
+// plan shares out m's context, keeping room for what an agent puts in front
+// of the chat's messages.
+func plan(m chatModel, ratio float64) chat.Budget {
+	b := chat.Plan(m.Context, m.MaxReply)
+	if m.Agent != nil {
+		b.Ahead = chat.CharTokens(m.prompt, ratio) + m.tools*toolAhead + 64
+	}
+	return b
+}
+
+// summariser is the model that summarises a thread with m: an agent's own
+// model, since the summary needs no instructions, skills or tools.
+func summariser(m chatModel) string {
+	if m.Agent != nil {
+		return m.base
+	}
+	return m.ID
 }
 
 type chatProvider struct {
@@ -364,6 +438,7 @@ type houseChat struct {
 	files     chatFiles                              // nil: skills can't change files
 	machines  func() []house.Machine
 	providers func() []chatProvider
+	agents    func() []houseAgent // nil for none
 	now       func() time.Time
 
 	api    http.Handler
@@ -482,9 +557,14 @@ func (hc *houseChat) saveRatios() error {
 	return chat.SaveSettings(hc.dir, s)
 }
 
-// models lists what the chat can use; hc.mu must be held.
+// models lists what the chat can use: models, then agents; hc.mu must be
+// held.
 func (hc *houseChat) models() []chatModel {
-	return chatModels(hc.machines(), hc.providers(), hc.known)
+	models := chatModels(hc.machines(), hc.providers(), hc.known)
+	if hc.agents == nil {
+		return models
+	}
+	return withAgents(models, hc.agents())
 }
 
 // pick is the model the conversation uses: its choice, else the default.
@@ -649,8 +729,8 @@ func (hc *houseChat) state(w http.ResponseWriter, r *http.Request) {
 		out["model_gone"] = gone
 	}
 	if ok {
-		b := chat.Plan(m.Context, m.MaxReply)
 		ratio := hc.ratios.Get(m.ID)
+		b := plan(m, ratio)
 		out["model"] = m.ID
 		out["context"] = m.Context
 		out["reads_folders"] = hc.readsFolders(m)
@@ -661,6 +741,8 @@ func (hc *houseChat) state(w http.ResponseWriter, r *http.Request) {
 			text, inline := chat.SkillsText(skills, b.Skills, ratio, canCallTools(m))
 			use := "none"
 			switch {
+			case m.Agent != nil:
+				use = "agent"
 			case m.Hosted != "" || text == "":
 			case inline:
 				use = "whole"
@@ -805,8 +887,8 @@ func (hc *houseChat) send(w http.ResponseWriter, r *http.Request) {
 		chatError(w, http.StatusServiceUnavailable, msg)
 		return
 	}
-	b := chat.Plan(m.Context, m.MaxReply)
 	ratio := hc.ratios.Get(m.ID)
+	b := plan(m, ratio)
 	now := hc.now().UTC()
 	if c.Title == "" {
 		c.Title = chat.Title(text)
@@ -819,7 +901,7 @@ func (hc *houseChat) send(w http.ResponseWriter, r *http.Request) {
 	var (
 		toolSession chatToolSession
 		tools       []chat.Tool
-		opt         chat.Options
+		opt         = chat.Options{Agent: m.Agent != nil}
 	)
 	if hc.readsFolders(m) {
 		openCtx, cancelOpen := context.WithTimeout(context.Background(), 5*time.Second)
@@ -829,7 +911,7 @@ func (hc *houseChat) send(w http.ResponseWriter, r *http.Request) {
 			fmt.Printf("house chat: %v; answering without the shared folders\n", err)
 		}
 	}
-	if m.Hosted == "" && len(skills) > 0 {
+	if m.Hosted == "" && m.Agent == nil && len(skills) > 0 {
 		text, inline := chat.SkillsText(skills, b.Skills, ratio, canCallTools(m))
 		opt.Skills = text
 		if text != "" && !inline {
@@ -951,7 +1033,9 @@ func (hc *houseChat) send(w http.ResponseWriter, r *http.Request) {
 			raw, _ := json.Marshal(tools)
 			chars += len([]rune(string(raw)))
 		}
-		hc.ratios.Observe(m.ID, chars, prompt)
+		// An agent's prompt includes its own; its tools' definitions are
+		// left out, which can only make the estimate more cautious.
+		hc.ratios.Observe(m.ID, chars+m.prompt, prompt)
 		if err := hc.saveRatios(); err != nil {
 			fmt.Printf("house chat: keeping what was learnt about %s: %v\n", m.ID, err)
 		}
@@ -1086,10 +1170,10 @@ func (hc *houseChat) compact(id string) {
 		if err != nil || !ok {
 			continue
 		}
-		b := chat.Plan(m.Context, m.MaxReply)
 		ratio := hc.ratios.Get(m.ID)
+		b := plan(m, ratio)
 		step, need := chat.NextCompaction(c, chat.MemoryTokens(facts, ratio), b, ratio)
-		if !need {
+		if !need || summariser(m) == "" {
 			continue
 		}
 		msgs := chat.SummaryRequest(c.Summary, c.Turns[step.From:step.Upto], b, ratio)
@@ -1097,14 +1181,14 @@ func (hc *houseChat) compact(id string) {
 		hc.mu.Unlock()
 
 		ctx, cancel := context.WithTimeout(context.Background(), chatAnswerLimit)
-		reply, err := hc.call.Stream(ctx, m.ID, msgs, b.Summary, nil, func(string) {})
+		reply, err := hc.call.Stream(ctx, summariser(m), msgs, b.Summary, nil, func(string) {})
 		cancel()
 		summary := strings.TrimSpace(thinking.ReplaceAllString(reply.Text, ""))
 
 		hc.mu.Lock()
 		if err != nil || summary == "" || gen != hc.gen || tgen != hc.gens[next] {
 			if err != nil {
-				fmt.Printf("house chat: summarising older turns with %s failed: %v\n", m.ID, err)
+				fmt.Printf("house chat: summarising older turns with %s failed: %v\n", summariser(m), err)
 			}
 			continue
 		}
@@ -1283,7 +1367,7 @@ func (hc *houseChat) memoryAdd(w http.ResponseWriter, r *http.Request) {
 		c = chat.Conversation{Model: chat.LoadSettings(hc.dir).Model}
 	}
 	if m, _, ok := pick(c, hc.models()); ok {
-		b := chat.Plan(m.Context, m.MaxReply)
+		b := plan(m, hc.ratios.Get(m.ID))
 		if n := chat.MemoryTokens(append(facts, f), hc.ratios.Get(m.ID)); n > b.Memory {
 			chatError(w, http.StatusUnprocessableEntity, fmt.Sprintf("memory is full for %s (%s context): delete a fact, or pick a model with a bigger context", m.ID, tokensShort(m.Context)))
 			return
@@ -1333,6 +1417,7 @@ func startHouseChat(dir string, lanPort int, id *identity.Identity, store *home.
 	cache := &skillsCache{find: func(ctx context.Context) []chat.Skill { return findHouseSkills(ctx, id, store) }}
 	hc.skills = func(ctx context.Context) []chat.Skill { return cache.Get(ctx, time.Now()) }
 	hc.files = shareFiles{id: id, store: store}
+	hc.agents = func() []houseAgent { return houseAgents(loadHouse()) }
 	hc.shares = func() []string {
 		d, err := identity.StateDir()
 		if err != nil {
@@ -1358,6 +1443,26 @@ func startHouseChat(dir string, lanPort int, id *identity.Identity, store *home.
 	}
 	houseChatHere = hc
 	return hc
+}
+
+// houseAgents are the house's agents: this machine's, then each reachable
+// peer's, as /v1/models lists them.
+func houseAgents(snap house.Snapshot) []houseAgent {
+	var out []houseAgent
+	if dir, err := identity.StateDir(); err == nil {
+		for _, i := range agents.Infos(dir, nil) {
+			out = append(out, houseAgent{i, snap.Self.Name})
+		}
+	}
+	for _, m := range sortedPeers(snap) {
+		if !m.Reachable || m.Incompatible {
+			continue
+		}
+		for _, i := range m.Inventory.Agents {
+			out = append(out, houseAgent{i, m.Name})
+		}
+	}
+	return out
 }
 
 func chatProviders() []chatProvider {

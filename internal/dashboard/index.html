@@ -874,7 +874,7 @@ let chatFound = null;     // threads found by the search box, or null for all
 let chatQuery = "", chatQueryTimer = null;
 
 function chatView() {
-  return `<div class="title"><h1>Chat</h1><p class="lead">Threads the whole house shares, each with a model from the house unless you pick another.</p></div>
+  return `<div class="title"><h1>Chat</h1><p class="lead">Threads the whole house shares, each with a model from the house unless you pick another model or one of the house's agents.</p></div>
     <div class="chat" id="chat-root">
       <section aria-label="Conversation">
         <div class="thread-head"><h2 id="chat-title">New thread</h2><button class="link-btn" type="button" id="chat-rename">Rename</button><button class="link-btn phone" type="button" id="chat-all">All threads</button></div>
@@ -883,7 +883,7 @@ function chatView() {
         <p class="notice">Everyone on this network can read every thread and the memory.<span id="chat-reads"></span></p>
         <div class="turns" id="chat-turns" aria-live="polite"></div>
         <form class="compose" id="chat-form"><label class="sr" for="chat-text">Message</label>
-          <textarea id="chat-text" rows="2" placeholder="Ask the house's model" maxlength="32768"></textarea>
+          <textarea id="chat-text" rows="2" placeholder="Ask the house's model or agent" maxlength="32768"></textarea>
           <button class="btn primary" type="submit" id="chat-send">Send</button></form>
         <div class="chat-msg" id="chat-msg" role="status"></div>
       </section>
@@ -1075,16 +1075,20 @@ function chatRender() {
     : (chat.threads.length ? "" : "None yet. What you send starts the first.");
 
   const sel = $("chat-model");
-  const house = chat.models.filter(m => !m.hosted), out = chat.models.filter(m => m.hosted);
-  const opt = m => `<option value="${esc(m.id)}"${m.id === chat.model ? " selected" : ""}>${esc(m.id)}${m.loaded ? " · loaded" : ""}</option>`;
+  const house = chat.models.filter(m => !m.hosted && !m.agent), out = chat.models.filter(m => m.hosted && !m.agent), ags = chat.models.filter(m => m.agent);
+  const opt = m => `<option value="${esc(m.id)}"${m.id === chat.model ? " selected" : ""}>${esc(m.id)}${m.agent ? (m.hosted ? " · leaves the house" : "") : m.loaded ? " · loaded" : ""}</option>`;
   const providers = [...new Set(out.map(m => m.hosted))];
   const opts = (house.length ? `<optgroup label="In the house">${house.map(opt).join("")}</optgroup>` : "") +
-    providers.map(p => `<optgroup label="Leaves the house: ${esc(p)}">${out.filter(m => m.hosted === p).map(opt).join("")}</optgroup>`).join("");
+    providers.map(p => `<optgroup label="Leaves the house: ${esc(p)}">${out.filter(m => m.hosted === p).map(opt).join("")}</optgroup>`).join("") +
+    (ags.length ? `<optgroup label="Agents">${ags.map(opt).join("")}</optgroup>` : "");
   if (sel.dataset.opts !== opts) { sel.innerHTML = opts || `<option>No model in the house yet</option>`; sel.dataset.opts = opts; }
   if (chat.model && document.activeElement !== sel) sel.value = chat.model;
   const m = chat.models.find(m => m.id === chat.model);
-  $("chat-ctx").textContent = chat.model ? `${k(chat.context)} context${m && m.hosted ? " · leaves the house" : ""}${m && m.machines ? " · on " + m.machines.join(", ") : ""}` : "";
-  $("chat-reads").textContent = chat.reads_folders ? " This model can also read the folders the house shares, but can't change them." : "";
+  $("chat-ctx").textContent = chat.model ? `${k(chat.context)} context${m && m.hosted ? " · leaves the house" : ""}${m && m.machines ? (m.agent ? " · agent on " : " · on ") + m.machines.join(", ") : ""}` : "";
+  $("chat-ctx").title = m && m.agent ? m.agent.description || "" : "";
+  $("chat-reads").textContent = m && m.agent
+    ? ` ${m.id} follows its own instructions and skills and uses its own tools; its tool calls are in jag agent log on ${(m.machines || []).join(", ")}.`
+    : chat.reads_folders ? " This model can also read the folders the house shares, but can't change them." : "";
   if (chat.model_gone) chatSay(`${chat.model_gone} is no longer in the house: pick another model.`, true);
 
   // The conversation, with what is being written now.
@@ -1110,7 +1114,7 @@ function chatRender() {
 
   // Skills, from files with "skills" in their names in the shares.
   const skills = chat.skills || [];
-  const use = { whole: "This model gets all of them with every message.", list: "This model sees their names and fetches one when a message fits it.",
+  const use = { agent: "Agents use their own skills, not these.", whole: "This model gets all of them with every message.", list: "This model sees their names and fetches one when a message fits it.",
     none: m && m.hosted ? "Hosted models don't get them: they come from the house's folders." : "This model can't use them: there are too many for a model that can't call tools." };
   $("skills-use").textContent = skills.length ? `${word(skills.length)} ${plural(skills.length, "skill", "skills")}. ${use[chat.skills_use] || ""}`
     : "None yet. Put a file with \"skills\" in its name in a shared folder: each \"## Name\" heading starts a skill, its first line says what it does, and the rest is the instructions.";
