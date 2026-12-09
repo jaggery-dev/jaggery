@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -702,5 +703,37 @@ func TestTakeFromAgent(t *testing.T) {
 		if from != c.from || string(left) != c.left {
 			t.Errorf("%s: %q %s", c.body, from, left)
 		}
+	}
+}
+
+// The agents asked in one round are asked at the same time, and their
+// answers come back in the order the model asked.
+func TestAgentAsksAgentsAtOnce(t *testing.T) {
+	savedAsk := agentAsk
+	t.Cleanup(func() { agentAsk = savedAsk })
+	var arrived sync.WaitGroup
+	arrived.Add(2)
+	agentAsk = func(_ *http.Request, name string, _ []byte) (int, []byte) {
+		arrived.Done()
+		done := make(chan struct{})
+		go func() { arrived.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			return http.StatusOK, []byte(`{"choices":[{"message":{"content":"asked alone"}}]}`)
+		}
+		return http.StatusOK, []byte(`{"choices":[{"message":{"content":"` + name + ` done"}}]}`)
+	}
+	at := &agentTools{asks: map[string]string{"kitchen": "", "home": ""}, cur: agents.Current{Record: agents.Record{Name: "planner"}}}
+	var calls []chat.ToolCall
+	for _, a := range []string{"kitchen", "home"} {
+		c := chat.ToolCall{}
+		c.Function.Name, c.Function.Arguments = agents.AskAgent, `{"agent":"`+a+`","task":"go"}`
+		calls = append(calls, c)
+	}
+	got := at.runAll(httptest.NewRequest(http.MethodPost, "/", nil), calls)
+	want := []string{"agent/kitchen answered:\nkitchen done", "agent/home answered:\nhome done"}
+	if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(at.looked, []string{"ask_agent kitchen", "ask_agent home"}) {
+		t.Errorf("got %q, looked %v", got, at.looked)
 	}
 }

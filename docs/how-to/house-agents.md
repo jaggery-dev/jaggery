@@ -99,7 +99,7 @@ Break the request into tasks. Ask the agent that fits each one, and put their an
 - **An agent asked by another can't ask agents in turn.**
 - **On a hosted model, an agent asks only the agents its file names.** What they answer, which can come from the house's files, goes to the provider. `jag agent add` says so, and `jag outbound` keeps each request.
 - **Each ask is in `jag agent log`,** as server `agent` and the agent asked. The calls the asked agent makes are logged under it, with `agent/<name>` of the one that asked as the app.
-- The model asks one agent at a time. Each ask is a full answer from that agent, so a request that asks several takes a while before the app sees anything.
+- **Agents asked in the same step are asked at the same time,** up to four. That is quicker when they are on different machines or models; one machine's runtime may still answer them one after another. Each ask is a full answer from that agent, so a request that asks several takes a while before the app sees anything.
 
 ## MCP servers
 

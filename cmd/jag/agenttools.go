@@ -374,6 +374,34 @@ func (t *agentTools) close() {
 	}
 }
 
+// maxAsks is how many agents one agent asks at the same time.
+const maxAsks = 4
+
+// runAll answers a round's calls, in order. The agents it asks are asked at
+// the same time, up to maxAsks: each is a full answer of its own, and they
+// may be on different machines. The other calls run one after another.
+func (t *agentTools) runAll(r *http.Request, calls []chat.ToolCall) []string {
+	out := make([]string, len(calls))
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, maxAsks)
+	for i, call := range calls {
+		if call.Function.Name != agents.AskAgent || t.asks == nil {
+			out[i] = t.run(r, call)
+			continue
+		}
+		t.looked = append(t.looked, lookedAt(call.Function.Name, call.Function.Arguments))
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			out[i] = t.ask(r, call.Function.Arguments)
+		}()
+	}
+	wg.Wait()
+	return out
+}
+
 // run answers one call: use_skill here, the rest through the shares' tools.
 func (t *agentTools) run(r *http.Request, call chat.ToolCall) string {
 	t.looked = append(t.looked, lookedAt(call.Function.Name, call.Function.Arguments))
@@ -710,13 +738,14 @@ func agentRounds(w http.ResponseWriter, r *http.Request, body []byte, entry acti
 		asked, _ := json.Marshal(chat.Message{Role: "assistant", Content: said, ToolCalls: calls})
 		msgs = append(msgs, asked)
 		used += chat.Tokens(said, agentRatio) + 8
+		results := tools.runAll(r, calls)
 		for i, call := range calls {
 			if call.ID == "" {
 				call.ID = fmt.Sprintf("call_%d_%d", round, i)
 			}
 			used += chat.Tokens(call.Function.Arguments, agentRatio) + 8
 			// What a tool returns must leave room for the answer.
-			result := fitToolResult(tools.run(r, call), b.Prompt()-used-64, agentRatio)
+			result := fitToolResult(results[i], b.Prompt()-used-64, agentRatio)
 			used += chat.Tokens(result, agentRatio) + 8
 			answer, _ := json.Marshal(chat.Message{Role: "tool", Content: result, ToolCallID: call.ID})
 			msgs = append(msgs, answer)
