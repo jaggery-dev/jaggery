@@ -1,6 +1,6 @@
 # Jaggery: a chat for the whole house on the page (track C)
 
-**Status: agreed 2026-11-22, with the proposed answer to each decision below; C1 to C4 and C6 to C9 built; C5, a week of use in a real house, is next.** Slices become issues when the work is ready for review.
+**Status: agreed 2026-11-22, with the proposed answer to each decision below; C1 to C4 and C6 to C9 built; C5, a week of use in a real house, is next. Threads and agents in the chat (C10, C11) agreed 2026-12-08, coming.** Slices become issues when the work is ready for review.
 
 **Goal:** someone who has just installed Jaggery can talk to a model on the page, without setting up another app. It is one conversation the whole house shares. It fits whatever context the model really runs with, down to 8k, so nothing is cut off without anyone noticing. It remembers facts the house chose to keep, and anyone can see, delete or clear them.
 
@@ -16,12 +16,12 @@
 
 Today a new house has `ai.local` and nothing to talk to it with, until someone also installs Open WebUI or similar. A chat on the page closes that gap. It is the quickest way to see the house's models working.
 
-It is a **test drive, not a chat app.** That keeps it inside "Jaggery doesn't install or manage apps" ([ROADMAP.md](../ROADMAP.md)). It has:
-- one conversation;
-- a short list of memory facts;
-- a model picker.
+It started as a **test drive, not a chat app**: one conversation, a short list of memory facts and a model picker. Since then the house's agents (`jag agent add`) arrived, with their own instructions, skills and tools, and they had nowhere on the page to be talked to. A chat app pointed at `ai.local` can use them, but each one brings its own agents, tools and document search that do what Jaggery already does. So the chat now also keeps **threads**, and an agent can be picked like a model (C10 and C11, below). It has:
+- threads: many conversations, each with its own model or agent, listed and searchable;
+- a short list of memory facts, shared by every thread;
+- a picker of the house's models and agents.
 
-It has no accounts, no list of past conversations, no file uploads, no tools beyond reading the house's shared folders, no images and no prompt library. A house that wants those gets a link to install a chat app, and `chat.local` for it ([app-names.md](app-names.md)). Requests for more go to that app, not here.
+It still has no accounts, no file uploads, no tools beyond reading the house's shared folders (agents bring their own), no images and no prompt library. A house that wants those gets a link to install a chat app, and `chat.local` for it ([app-names.md](app-names.md)). Requests for those go to that app, not here. This stays inside "Jaggery doesn't install or manage apps" ([ROADMAP.md](../ROADMAP.md)): the chat is part of the page, not an app Jaggery installs.
 
 ## How it works
 
@@ -34,7 +34,7 @@ phone ── jaggery.local, Chat tab ──▶ any machine's page ──(mutual 
 
 - **The chat lives on one machine.** It starts on the name holder when the chat is first used, and that machine is recorded in house state. Every other machine's page forwards chat requests to it over mutual TLS, the way `jag files` reaches a share on another machine. If that machine is away, the tab says so and names it. Nothing is copied between machines. See decision 1.
 - **Prompts are built on the chat's machine**, then sent through the same routing and hosted rules as any other request. They appear in the activity log as the app "chat", and hosted ones appear in `jag outbound`.
-- **The conversation and its summary are state,** in one file that goes through `internal/compat` like every other state file.
+- **Each thread and its summary are state,** one file per thread in `chat-threads/` in the state directory (see [Threads](#threads)).
 - **Memory and saved chats are plain files** in the chat folder, `chat/` in Jaggery's state directory on the chat's machine: `memory.md`, and one Markdown file per saved chat under `saved/`. They are the house's notes, readable by people and other apps, so they are not versioned state.
 
 ## Fitting the context
@@ -62,9 +62,37 @@ Slot sizes are set as fractions of the context, with these limits.
 - **Switching to a smaller model** just means fewer turns fit word for word. If the summary is over its slot for the smaller model, it is summarised again.
 - **The full conversation stays on disk until it is cleared,** so a summary never loses what the page shows. The page shows every turn. A thin line marks where the model starts seeing only the summary.
 
+## Threads
+
+Added 2026-12-08 (C10).
+
+- **A thread is one conversation:** its turns, its summary, its model or agent, and a title. Everything under [Fitting the context](#fitting-the-context) applies to each thread on its own.
+- **The title** is the first words of its first message, until someone renames it.
+- **One file per thread,** `chat-threads/<id>.json` in the state directory, where the conversation was. Not in the chat folder: a thread changes every turn and is the chat's working state, as before. The learnt token ratios, which are per model and not per thread, move to `chat-ratios.json`.
+- **The list** shows every thread, most recently used first, with its title, model or agent, and when it was last used. A search box finds threads by words in their title or turns. Searching is a person looking through the house's own threads; nothing is judged or filtered ([decisions.md](decisions.md#agents-and-content-cmdjagmcpgo-internalshares-internalhosted)).
+- **New thread** starts an empty one with the model or agent picked in it. **Rename** and **Delete** act on one thread. Delete really deletes, as Clear did. **Save** still writes the thread to `saved/` as Markdown.
+- **Each device opens the thread it was last on,** kept in the browser, and the newest thread otherwise. `#/chat/<id>` links to a thread.
+- **One answer per thread at a time.** Two people in two threads are answered at once; the router queues them where a machine is busy. Older turns are summarised one thread at a time, after each answer.
+- **Threads are never pruned.** People delete them.
+- **The first start with threads** turns the existing conversation into the first thread, then deletes `chat-conversation.json`. A build from before threads, after a rollback, starts with an empty conversation; the threads stay on disk for the next update. No state schema change: older builds ignore `chat-threads/`.
+- **Mixed builds.** A request without a thread, from an older page, goes to the most recently used thread. A newer page reaching a chat machine without threads gets the existing "runs an older Jaggery" message.
+- **`jag chat here`** copies every thread, memory and the saved chats. The 64 MB limit covers threads and saved chats together. `jag chat` reports the number of threads.
+
+## Agents in the chat
+
+Added 2026-12-08 (C11).
+
+- **The picker lists the house's agents** under their own heading, as `agent/<name>` with their description and machine: the same list `/v1/models` gives apps.
+- **A thread with an agent sends its requests to `agent/<name>` through `ai.local`,** like any app. The agent's machine adds its instructions and skills and runs its tools and MCP servers ([house agents](house-agents.md)). The activity log shows the agent, from the app "chat".
+- **What the chat sends an agent:** memory, the summary and the recent turns. Not the chat's own instructions (the agent has its own), not the house's skills, and not the shared folders' tools: an agent reads the shares its file names, as for any app.
+- **Fitting the context.** The chat plans with the agent's model's context, as for that model, less what the agent adds in front: its instructions and skills, which its machine reports with the agent (a new `prompt_chars` in the agent's entry in the inventory, added without a protocol change), and room for its tools' definitions. An agent whose model isn't known plans at 4k, as any model.
+- **Leaves the house.** An agent whose model is hosted is marked "leaves the house: <provider>", as hosted models are.
+- **Tool calls aren't shown in the thread.** The agent runs them on its own machine; `jag agent log` and `jag activity` show them. Showing them as the answer streams can come later.
+- **An agent that is removed** leaves its threads as they are: they say it is no longer in the house, and another model or agent can be picked.
+
 ## Memory
 
-- **Memory is a list of short facts** that goes into every request. For example: "The house is in Leeds", or "Alex is vegetarian".
+- **Memory is a list of short facts** that goes into every request, in every thread. For example: "The house is in Leeds", or "Alex is vegetarian".
 - **It is one file, `memory.md`, one fact per line.** Empty lines and lines starting with `#` are ignored, and a leading `- ` is dropped. The file is read fresh for every request, so an edit made in an editor or through a writable share counts straight away.
 - **Only people add to it,** with a "Remember" button on any message, or by typing into the memory panel. The model does not write to memory in this version. This keeps text from a web page or a model's own words out of memory.
 - **The memory panel shows every fact,** each with a delete button, plus "Clear memory" with one confirmation.
@@ -122,7 +150,7 @@ Skills in the Goofy format keep a file: under a skill's `##` heading, `- say:` i
 
    Proposed: **(c)**. It is the pattern shares already use. `jag chat here`, run at a terminal on the machine taking it on, copies it there; the old machine then deletes its copy.
 2. **Who can use it and see it.** Proposed: **everyone on the home network**, consistent with "the home network is trusted" ([decisions.md](decisions.md#trust-internalidentity-internalhouse)). The tab says, above the conversation and memory: "Everyone on this network can read this conversation and its memory." Per-person conversations wait for keys (K1, [#14](https://github.com/jaggery-dev/jaggery/issues/14)).
-3. **Which models.** Proposed:
+3. **Which models.** Proposed (since C10, the choice is per thread, not the house's; since C11, agents can be picked too):
    - The default is a model from the house: an approved chat model already loaded (the smallest, if several are), else the smallest approved one.
    - The picker lists every approved house model, then allowed hosted models under their own heading: "Leaves the house: <provider>".
    - The choice is the house's, kept with the conversation. It is not per device.
@@ -133,7 +161,13 @@ Skills in the Goofy format keep a file: under a skill's `##` heading, `- say:` i
    - Any device on the home network can still call them. That is the same trust the page already has.
 5. **What the chat doesn't do to content.** It doesn't inspect, filter or classify what is typed ([decisions.md](decisions.md#agents-and-content-cmdjagmcpgo-internalshares-internalhosted)). "Remember" is a button, not a phrase the chat watches for.
 6. **Streaming and stopping.** Answers stream. A Stop button cancels the request upstream. A stopped answer is kept as far as it got, marked "stopped".
-7. **A second device typing at the same time.** Proposed: one request at a time. A second device sees "Someone else is asking; wait for the answer" and the answer streaming in, not a second thread. Showing it live on every open page can wait until it is wanted.
+7. **A second device typing at the same time.** Proposed: one request at a time. A second device sees "Someone else is asking; wait for the answer" and the answer streaming in, not a second thread. Showing it live on every open page can wait until it is wanted. Since C10: one request at a time **per thread**; a second device can start or pick another thread.
+8. **Threads, after starting as one conversation** (2026-12-08). Options:
+   - (a) keep one conversation and leave threads to chat apps, as first agreed;
+   - (b) threads in the chat, with agents in the picker;
+   - (c) threads per agent, each agent with its own list.
+
+   Agreed: **(b)**. The house's agents need somewhere to be talked to that doesn't bring a second agent platform. Threads are what a person needs to keep several conversations with them; per-agent lists (c) would tie a thread to one agent for life, when switching model mid-thread already works. Memory stays one list for the whole house.
 
 ## Slices
 
@@ -147,6 +181,8 @@ Skills in the Goofy format keep a file: under a skill's `##` heading, `- say:` i
 | **C7** | Reading the shared folders, above. | A house model asked about a recipe in a share reads the file and answers from it; `jag files log` shows the read; no write tool is ever offered or run. |
 | **C8** | Skills, above. | A skill in `House Skills.md` in a share changes how the chat answers a message that fits it; the tab lists it with its file; `jag files log` shows the reads. |
 | **C9** | Skills that keep a file, above. | "We're out of milk" adds `- milk` to Grocery.md in a writable share; "bought milk" removes it; "undo that" puts it back; each write is in `jag files log`. |
+| **C10** | Threads, above: one file each, the migration from the one conversation, the list, search, new, rename, delete, one answer per thread, `jag chat here` and `jag chat`. | Two devices talk in two threads at once; each keeps its own model and summary; a thread found by a word in its third turn; a deleted thread leaves nothing on disk; an existing conversation becomes the first thread; `jag chat here` moves every thread. |
+| **C11** | Agents in the picker, above, and `prompt_chars` in the agents' inventory. | A thread with `agent/kitchen` answers with the agent's skills, its MCP calls are in `jag agent log`, and a 40-turn thread with it never goes over its model's context. |
 | **C5** | A week of use in a real house at 8k: how good the summaries are with a 4B model, the slot sizes, and whether a fact goes missing. | Notes in this spec and any slot changes. Then the docs, in `docs/how-to/`. |
 
 ## Questions to settle in C5
