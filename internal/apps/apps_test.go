@@ -179,6 +179,40 @@ func TestRealPagesAreRecognisedAsTheirApp(t *testing.T) {
 	}
 }
 
+// Pages built from each app's own templates: Radicale 3.9.3's web
+// interface, and a set-up Baïkal 0.13.1's start page.
+func TestCalendarServersAreRecognised(t *testing.T) {
+	for _, tc := range []struct {
+		want   string
+		routes map[string]string
+	}{
+		{"Radicale", map[string]string{"/.web/": `<meta charset="utf-8"><title>Radicale Web Interface</title>` +
+			`<link href="css/main.css" type="text/css" media="screen" rel="stylesheet">`}},
+		{"Baikal", map[string]string{"/": `<title>Ba&iuml;kal server</title>` +
+			`<link href="res/core/BaikalAdmin/Templates/Page/style.css?v=0.13.1" rel="stylesheet" />`}},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			addr, port := serve(t, tc.routes)
+			got := Detect(context.Background(), addr, onPort(port))
+			if len(got) != 1 || got[0].Name != tc.want || got[0].Description != "The family's calendars and contacts" {
+				t.Fatalf("got %+v, want only %s, for calendars and contacts", got, tc.want)
+			}
+		})
+	}
+}
+
+// A page that names a calendar server, or a Radicale answering only its
+// DAV root, isn't taken for one.
+func TestPagesThatOnlyNameACalendarServerAreNotIt(t *testing.T) {
+	addr, port := serve(t, map[string]string{
+		"/":      `<title>Links</title><p>Calendars are on Radicale or Baïkal, see Baikal's docs.</p>`,
+		"/.web/": `<title>Radicale</title>`,
+	})
+	if got := Detect(context.Background(), addr, onPort(port)); len(got) != 0 {
+		t.Fatalf("detected %+v on pages that only name the apps", got)
+	}
+}
+
 // Pages that mention an app, or answer its probe path, are not that app.
 func TestPagesThatOnlyMentionAnAppAreNotIt(t *testing.T) {
 	addr, port := serve(t, map[string]string{
