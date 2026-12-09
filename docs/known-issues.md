@@ -18,4 +18,4 @@ What we already know doesn't work, or hasn't been tried. If you hit one of these
 
 ## By design, for now
 
-These are written up in [security](security.md#what-is-not-protected-yet): anyone on your home network can use `ai.local`, the shared folders and the page (no accounts), local names are plain HTTP, and another device can answer for an app's name (`chat.local`) without Jaggery noticing yet.
+These are written up in [security](security.md#what-is-not-protected-yet): anyone on your home network can use `ai.local`, the shared folders, the page and the house's agents, and read every house chat thread (no accounts), local names are plain HTTP, and another device can answer for an app's name (`chat.local`) without Jaggery noticing yet.
