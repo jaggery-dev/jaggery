@@ -99,6 +99,15 @@ var Catalog = []Fingerprint{
 	// The owner can retitle Calibre-Web, so match a dialog its every page
 	// carries instead of the title.
 	{Name: "Calibre-Web", Description: "E-books from the house's library", Hue: 95, Ports: []int{8083}, Probe: "/login", Marker: `id="bookDetailsModal"`},
+	// The two below come from each app's source, not yet from a running app.
+	// Radicale (3.1 to 3.9) sends / to its web interface at /.web/, which
+	// is on unless the owner turns it off.
+	{Name: "Radicale", Description: "The family's calendars and contacts", Hue: 205, Ports: []int{5232}, Probe: "/.web/", Marker: "<title>Radicale Web Interface</title>"},
+	// Baïkal (0.13) titles its page "Baïkal server", but the ï may come as an
+	// entity, so match the stylesheet path every page of it links. Named
+	// without the ï, so jag apps name "Baikal" finds it. A Baïkal
+	// not yet set up sends / to its installer, and is found once it is.
+	{Name: "Baikal", Description: "The family's calendars and contacts", Hue: 190, Ports: []int{80, 8080}, Probe: "/", Marker: "res/core/BaikalAdmin/"},
 }
 
 // Detect probes every fingerprint against addr and returns the apps found,
