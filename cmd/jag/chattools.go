@@ -190,6 +190,9 @@ func lookedAt(name, args string) string {
 	if n, ok := in["name"].(string); ok && n != "" {
 		return name + " " + n // use_skill Meal planner
 	}
+	if a, ok := in["agent"].(string); ok && a != "" {
+		return name + " " + a // ask_agent kitchen
+	}
 	if sk, ok := in["skill"].(string); ok && sk != "" {
 		for _, k := range []string{"text", "item"} {
 			if v, ok := in[k].(string); ok && v != "" {

@@ -195,24 +195,24 @@ func TestOpenAgentTools(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "/", nil)
 	cur := agents.Current{Record: agents.Record{Name: "kitchen"}, Agent: agents.Agent{Tools: []string{"read_file", "use_skill"}}}
 
-	tools := openAgentTools(r, cur, chatModel{ID: "qwen3:8b", Tools: true, Context: 8192}, nil)
+	tools := openAgentTools(r, cur, chatModel{ID: "qwen3:8b", Tools: true, Context: 8192}, nil, "")
 	if tools == nil || gotClient != "agent/kitchen" || !reflect.DeepEqual(gotOnly, []string{"read_file"}) {
 		t.Fatalf("client %q, only %v", gotClient, gotOnly)
 	}
 	if n := len(tools.offer); n != 1 {
 		t.Errorf("offered %d tools, want read_file only (no skill to fetch)", n)
 	}
-	tools = openAgentTools(r, cur, chatModel{ID: "qwen3:8b", Tools: true, Context: 8192}, []string{"long-plan"})
+	tools = openAgentTools(r, cur, chatModel{ID: "qwen3:8b", Tools: true, Context: 8192}, []string{"long-plan"}, "")
 	if n := len(tools.offer); n != 2 {
 		t.Errorf("offered %d tools, want read_file and use_skill", n)
 	}
 
 	none := agents.Current{Record: agents.Record{Name: "kitchen"}, Agent: agents.Agent{Tools: []string{}}}
-	if openAgentTools(r, none, chatModel{ID: "qwen3:8b", Tools: true, Context: 8192}, nil) != nil {
+	if openAgentTools(r, none, chatModel{ID: "qwen3:8b", Tools: true, Context: 8192}, nil, "") != nil {
 		t.Error("an agent with no tools got some")
 	}
 	gotClient = ""
-	if openAgentTools(r, cur, chatModel{ID: "fake/m1", Hosted: "fake"}, nil) != nil || gotClient != "" {
+	if openAgentTools(r, cur, chatModel{ID: "fake/m1", Hosted: "fake"}, nil, "") != nil || gotClient != "" {
 		t.Error("a hosted model was offered the shares' tools")
 	}
 }
@@ -343,7 +343,7 @@ func TestAgentReadsTheSharesItNames(t *testing.T) {
 	named := agents.Current{Record: agents.Record{Name: "kitchen", Shares: []string{"recipes"}},
 		Agent: agents.Agent{Tools: []string{"read_file", "list_shares"}, Shares: []string{"recipes"}}}
 
-	tools := openAgentTools(r, named, chatModel{ID: "fake/m1", Hosted: "fake"}, nil)
+	tools := openAgentTools(r, named, chatModel{ID: "fake/m1", Hosted: "fake"}, nil, "")
 	if tools == nil || tools.session == nil {
 		t.Fatal("a hosted model wasn't given the shares its file names")
 	}
@@ -374,12 +374,12 @@ func TestAgentReadsTheSharesItNames(t *testing.T) {
 
 	none := named
 	none.Agent.Shares = []string{}
-	if openAgentTools(r, none, chatModel{ID: "qwen3:8b", Tools: true, Context: 8192}, nil) != nil {
+	if openAgentTools(r, none, chatModel{ID: "qwen3:8b", Tools: true, Context: 8192}, nil, "") != nil {
 		t.Error("shares: with no names still opened the shares")
 	}
 	all := named
 	all.Agent.Shares = nil
-	if tools := openAgentTools(r, all, chatModel{ID: "qwen3:8b", Tools: true, Context: 8192}, nil); tools == nil || tools.shares != nil {
+	if tools := openAgentTools(r, all, chatModel{ID: "qwen3:8b", Tools: true, Context: 8192}, nil, ""); tools == nil || tools.shares != nil {
 		t.Error("an agent naming no shares should read them all with a model in the house")
 	}
 }
@@ -534,7 +534,7 @@ func TestAgentWritesOnlyTheFilesItNames(t *testing.T) {
 		t.Fatal("the agent may not write")
 	}
 	r := httptest.NewRequest(http.MethodPost, "/", nil)
-	at := openAgentTools(r, cur, chatModel{ID: "qwen3:8b", Tools: true, Context: 8192}, nil)
+	at := openAgentTools(r, cur, chatModel{ID: "qwen3:8b", Tools: true, Context: 8192}, nil, "")
 	if at == nil {
 		t.Fatal("no tools")
 	}
@@ -579,5 +579,128 @@ func TestAgentWritesOnlyTheFilesItNames(t *testing.T) {
 	cur.Record.Tools = []string{"read_file"}
 	if cur.Writes() {
 		t.Error("Write named after the agent was added was used")
+	}
+}
+
+// An agent whose tools name Agent(kitchen) asks kitchen a task through
+// ai.local, as an app would, and answers from what kitchen said. kitchen,
+// asked by an agent, isn't offered ask_agent in turn, and never sees the
+// field that says who asked.
+func TestAgentAsksAnotherAgent(t *testing.T) {
+	fake, dir, mux := setUpExit(t, "2")
+	folder := addKitchen(t, dir, "fake/m1")
+	writeFiles(t, folder, map[string]string{
+		"agents/kitchen.md": "---\nname: kitchen\ndescription: Plans meals.\nmodel: fake/m1\ntools: Agent(planner)\n---\nYou help the household plan meals.\n",
+		"agents/planner.md": "---\nname: planner\ndescription: Breaks a request into tasks.\nmodel: fake/m1\ntools: Agent(kitchen)\n---\nAsk the right agent.\n",
+	})
+	if _, _, err := agents.Add(dir, folder, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	askKitchen := `{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"k1","type":"function","function":{"name":"ask_agent","arguments":"{\"agent\":\"kitchen\",\"task\":\"Plan dinner tonight.\"}"}}]},"finish_reason":"tool_calls"}]}`
+	kitchenSays := `{"choices":[{"message":{"role":"assistant","content":"Pasta tonight."},"finish_reason":"stop"}]}`
+	fake.replies = []string{askKitchen, kitchenSays, answered}
+
+	rec := chatCompletion(mux, `{"model":"agent/planner","messages":[{"role":"user","content":"what's for dinner?"}]}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"looked":["ask_agent kitchen"]`) {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	got := fake.received()
+	if len(got) != 3 {
+		t.Fatalf("provider got %d requests", len(got))
+	}
+	if !strings.Contains(got[0], `"name":"ask_agent"`) || !strings.Contains(got[0], "- kitchen: Plans meals.") {
+		t.Errorf("planner wasn't offered kitchen: %s", got[0])
+	}
+	if strings.Contains(got[1], "ask_agent") || strings.Contains(got[1], fromAgentField) || !strings.Contains(got[1], "Plan dinner tonight.") {
+		t.Errorf("kitchen, asked by an agent: %s", got[1])
+	}
+	if !strings.Contains(got[2], `agent/kitchen answered:\nPasta tonight.`) {
+		t.Errorf("planner didn't get kitchen's answer: %s", got[2])
+	}
+}
+
+func TestAskAgentTool(t *testing.T) {
+	savedAsk, savedList := agentAsk, listHouseAgents
+	t.Cleanup(func() { agentAsk, listHouseAgents = savedAsk, savedList })
+	listHouseAgents = func() []houseAgent {
+		return []houseAgent{
+			{agents.Info{Name: "planner", Description: "Plans."}, "desktop"},
+			{agents.Info{Name: "kitchen", Description: "Plans meals."}, "desktop"},
+			{agents.Info{Name: "home", Description: "Reads the house's sensors."}, "nas"},
+			{agents.Info{Name: "kitchen", Description: "Plans meals."}, "nas"},
+		}
+	}
+	var asked []string
+	agentAsk = func(_ *http.Request, name string, body []byte) (int, []byte) {
+		asked = append(asked, string(body))
+		if name == "home" {
+			return http.StatusServiceUnavailable, []byte(`{"error":{"message":"agent/home is on nas, which is away: check it with jag ping nas"}}`)
+		}
+		return http.StatusOK, []byte(`{"choices":[{"message":{"content":"Pasta."}}]}`)
+	}
+	ask := []string{agents.AskAgent}
+	open := func(agentsNamed []string, m chatModel, from string) *agentTools {
+		cur := agents.Current{Record: agents.Record{Name: "planner", Tools: ask, Agents: agentsNamed}, Agent: agents.Agent{Tools: ask, Agents: agentsNamed}}
+		return openAgentTools(httptest.NewRequest(http.MethodPost, "/", nil), cur, m, nil, from)
+	}
+	house := chatModel{ID: "qwen3:4b", Tools: true, Context: 8192}
+	names := func(at *agentTools) []string {
+		if at == nil {
+			return nil
+		}
+		var out []string
+		for n := range at.asks {
+			out = append(out, n)
+		}
+		slices.Sort(out)
+		return out
+	}
+	if got := names(open(nil, house, "")); !reflect.DeepEqual(got, []string{"home", "kitchen"}) {
+		t.Errorf("every agent but itself, once each: %v", got)
+	}
+	if got := names(open([]string{"kitchen"}, house, "")); !reflect.DeepEqual(got, []string{"kitchen"}) {
+		t.Errorf("only the agents named: %v", got)
+	}
+	if open(nil, house, "orchestrator") != nil {
+		t.Error("an agent asked by another was offered ask_agent")
+	}
+	if open(nil, chatModel{ID: "fake/m1", Hosted: "fake"}, "") != nil {
+		t.Error("a hosted model was offered every agent")
+	}
+	if got := names(open([]string{"kitchen"}, chatModel{ID: "fake/m1", Hosted: "fake"}, "")); !reflect.DeepEqual(got, []string{"kitchen"}) {
+		t.Errorf("a hosted model, agents named: %v", got)
+	}
+
+	at := open(nil, house, "")
+	call := func(args string) string {
+		c := chat.ToolCall{}
+		c.Function.Name, c.Function.Arguments = agents.AskAgent, args
+		return at.run(httptest.NewRequest(http.MethodPost, "/", nil), c)
+	}
+	for _, c := range []struct{ args, want string }{
+		{`{"agent":"kitchen","task":"Dinner?"}`, "agent/kitchen answered:\nPasta."},
+		{`{"agent":"home","task":"Lights?"}`, "agent/home couldn't answer: agent/home is on nas, which is away: check it with jag ping nas"},
+		{`{"agent":"planner","task":"Plan."}`, `There is no agent "planner" to ask. The agents: home, kitchen.`},
+		{`{"agent":"kitchen","task":" "}`, "Say what agent/kitchen should do: give the task."},
+	} {
+		if got := call(c.args); got != c.want {
+			t.Errorf("%s: %q, want %q", c.args, got, c.want)
+		}
+	}
+	if len(asked) != 2 || !strings.Contains(asked[0], `"jaggery_from_agent":"planner"`) || !strings.Contains(asked[0], `"model":"agent/kitchen"`) {
+		t.Errorf("asked %v", asked)
+	}
+}
+
+func TestTakeFromAgent(t *testing.T) {
+	for _, c := range []struct{ body, from, left string }{
+		{`{"model":"agent/kitchen","jaggery_from_agent":"planner"}`, "planner", `{"model":"agent/kitchen"}`},
+		{`{"model":"agent/kitchen","jaggery_from_agent":"../x"}`, "agent", `{"model":"agent/kitchen"}`},
+		{`{"model":"agent/kitchen"}`, "", `{"model":"agent/kitchen"}`},
+	} {
+		from, left := takeFromAgent([]byte(c.body))
+		if from != c.from || string(left) != c.left {
+			t.Errorf("%s: %q %s", c.body, from, left)
+		}
 	}
 }

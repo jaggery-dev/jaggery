@@ -30,6 +30,12 @@ import (
 func registerRouter(mux *http.ServeMux, id *identity.Identity, store *home.Store) {
 	speeds := houseSpeeds
 	chat := chatServerFor(id, store)
+	agentAsk = func(r *http.Request, name string, body []byte) (int, []byte) {
+		rec := &replyBuffer{}
+		entry := activity.Entry{At: time.Now().UTC(), Model: agentPrefix + name}
+		serveAgentRequest(rec, r, name, body, entry, chat, id, store)
+		return rec.status, rec.body.Bytes()
+	}
 
 	mux.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
 		snap := loadHouse()

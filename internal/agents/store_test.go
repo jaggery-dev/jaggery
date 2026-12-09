@@ -411,3 +411,59 @@ func TestInfoPromptChars(t *testing.T) {
 		t.Errorf("prompt chars %d, want %d with the skill", i.PromptChars, want)
 	}
 }
+
+func TestAsks(t *testing.T) {
+	ask := []string{"read_file", AskAgent}
+	cases := []struct {
+		name            string
+		recTools, tools []string
+		recNamed, named []string
+		dis             []string
+		want            []string
+		wantAll, wantOK bool
+	}{
+		{"every agent", ask, ask, nil, nil, nil, nil, true, true},
+		{"named", ask, ask, []string{"kitchen", "home"}, []string{"kitchen", "home"}, nil, []string{"kitchen", "home"}, false, true},
+		{"narrowed after it was added", ask, ask, nil, []string{"kitchen"}, nil, []string{"kitchen"}, false, true},
+		{"one named after it was added", ask, ask, []string{"kitchen"}, []string{"kitchen", "home"}, nil, []string{"kitchen"}, false, true},
+		{"every agent after it was added", ask, ask, []string{"kitchen"}, nil, nil, []string{"kitchen"}, false, true},
+		{"no tools list", nil, nil, nil, nil, nil, nil, false, false},
+		{"named after it was added", []string{"read_file"}, ask, nil, nil, nil, nil, false, false},
+		{"disallowed", ask, ask, nil, nil, []string{AskAgent}, nil, false, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cur := Current{Record: Record{Tools: c.recTools, Agents: c.recNamed}, Agent: Agent{Tools: c.tools, Agents: c.named, Disallowed: c.dis}}
+			names, all, ok := cur.Asks()
+			if ok != c.wantOK || all != c.wantAll || (ok && !all && !reflect.DeepEqual(names, c.want)) {
+				t.Errorf("asks %v all %v ok %v", names, all, ok)
+			}
+			if got := slices.Contains(cur.Tools(), AskAgent); got != c.wantOK {
+				t.Errorf("ask_agent in tools %v", got)
+			}
+		})
+	}
+	for _, c := range []struct {
+		tools  string
+		agents []string
+	}{
+		{"Read, Agent", nil},
+		{"Agent(kitchen, home), Read", []string{"kitchen", "home"}},
+		{"Task(kitchen)", []string{"kitchen"}},
+		{"ask_agent", nil},
+		{"Agent(kitchen), Agent", nil},
+	} {
+		a, err := ParseAgent("a.md", []byte("---\nname: a\ndescription: A.\ntools: "+c.tools+"\n---\nHi.\n"))
+		if err != nil || !slices.Contains(a.Tools, AskAgent) || !reflect.DeepEqual(a.Agents, c.agents) || len(a.Notes) > 0 {
+			t.Errorf("%s: tools %v agents %v notes %v %v", c.tools, a.Tools, a.Agents, a.Notes, err)
+		}
+	}
+	// Asking for an agent beyond those named when it was added shows.
+	r := Record{Tools: ask, Agents: []string{"kitchen"}}
+	if more := moreThan(r, Agent{Tools: ask, Agents: []string{"kitchen", "home"}}); !reflect.DeepEqual(more, []string{"agent home"}) {
+		t.Errorf("more: %v", more)
+	}
+	if more := moreThan(r, Agent{Tools: ask}); len(more) != 1 || !strings.HasPrefix(more[0], "every agent") {
+		t.Errorf("more: %v", more)
+	}
+}

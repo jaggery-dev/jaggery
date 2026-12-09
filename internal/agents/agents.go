@@ -34,6 +34,12 @@ var HouseTools = []string{"list_shares", "list_dir", "read_file", "search", "use
 // Never by default, and delete_file never.
 const WriteFile = "write_file"
 
+// AskAgent is the tool that asks another agent in the house to do a task
+// (Agent, or Task, in Claude Code's names). An agent gets it only when its
+// tools name it. The agent asked runs with what it may reach itself, and
+// can't ask agents in turn.
+const AskAgent = "ask_agent"
+
 // Agent is one agent file, read.
 type Agent struct {
 	Name        string
@@ -54,7 +60,11 @@ type Agent struct {
 	Disallowed []string
 	// Shares are the house's shared folders it may read, by name; nil
 	// means the file names none (see Current.Shares).
-	Shares   []string
+	Shares []string
+	// Agents are the agents it may ask, when its tools name some
+	// (Agent(kitchen, household)); nil means every agent in the house.
+	// Only used when Tools has AskAgent.
+	Agents   []string
 	MaxTurns int
 	// Path is the agent file.
 	Path string
@@ -109,6 +119,8 @@ var claudeTools = map[string][]string{
 	"Write":     {WriteFile},
 	"Edit":      {WriteFile},
 	"MultiEdit": {WriteFile},
+	"Agent":     {AskAgent},
+	"Task":      {AskAgent},
 }
 
 // FileError is a problem in one file, with the line when there is one.
@@ -229,7 +241,9 @@ func ParseAgent(path string, data []byte) (Agent, error) {
 		if err != nil {
 			return Agent{}, fileErr(path, err)
 		}
+		names = joinParens(names)
 		a.Tools = a.mapTools(names)
+		a.Agents = askable(names)
 		// Claude Code's agents name their parent's servers' tools without
 		// listing the servers: a tool's server counts as asked for.
 		for _, t := range a.Tools {
@@ -243,7 +257,7 @@ func ParseAgent(path string, data []byte) (Agent, error) {
 		if err != nil {
 			return Agent{}, fileErr(path, err)
 		}
-		a.Disallowed = a.mapTools(names)
+		a.Disallowed = a.mapTools(joinParens(names))
 	}
 	return a, nil
 }
@@ -306,6 +320,49 @@ func (a *Agent) readServers(n *node) error {
 		}
 	}
 	return nil
+}
+
+// joinParens puts back together a tool split at the commas inside its
+// parentheses: "Agent(kitchen", "household)" is "Agent(kitchen, household)".
+func joinParens(names []string) []string {
+	var out []string
+	open := false
+	for _, n := range names {
+		if open {
+			out[len(out)-1] += ", " + n
+		} else {
+			out = append(out, n)
+		}
+		open = strings.Count(out[len(out)-1], "(") > strings.Count(out[len(out)-1], ")")
+	}
+	return out
+}
+
+// askable are the agents a tools list lets an agent ask: nil for every
+// agent ("Agent", or "ask_agent"), else the names inside Agent(...).
+func askable(names []string) []string {
+	var out []string
+	named := false
+	for _, raw := range names {
+		name, args, _ := strings.Cut(raw, "(")
+		if name != "Agent" && name != "Task" && name != AskAgent {
+			continue
+		}
+		args = strings.TrimSuffix(strings.TrimSpace(args), ")")
+		if strings.TrimSpace(args) == "" {
+			return nil // one that names none means every agent
+		}
+		named = true
+		for _, a := range strings.Split(args, ",") {
+			if a = strings.TrimSpace(a); a != "" && !contains(out, a) {
+				out = append(out, a)
+			}
+		}
+	}
+	if !named {
+		return nil
+	}
+	return out
 }
 
 // mapTools turns tool names from a file into Jaggery's, noting the ones with
@@ -376,7 +433,7 @@ func isHouseTool(name string) bool {
 			return true
 		}
 	}
-	return name == WriteFile
+	return name == WriteFile || name == AskAgent
 }
 
 // ParseSkill reads a SKILL.md. A skill with no name in its front matter is

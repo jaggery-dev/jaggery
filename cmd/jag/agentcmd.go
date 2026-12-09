@@ -126,7 +126,7 @@ func printAdded(dir string, snap house.Snapshot, p agents.Pack, a agents.Agent, 
 	cur := agents.Current{Record: r, Agent: a}
 	provider, hosted := hostedProvider(a.Model)
 	shareNames, allShares := cur.Shares()
-	t := slices.DeleteFunc(cur.Tools(), func(n string) bool { return n == agents.UseSkill || n == agents.WriteFile })
+	t := slices.DeleteFunc(cur.Tools(), func(n string) bool { return n == agents.UseSkill || n == agents.WriteFile || n == agents.AskAgent })
 	switch {
 	case len(t) == 0 && len(shareNames) > 0:
 		fmt.Printf("  shares     %s, but its tools don't include Read or Grep, so it can't read them\n", strings.Join(shareNames, ", "))
@@ -168,6 +168,19 @@ func printAdded(dir string, snap house.Snapshot, p agents.Pack, a agents.Agent, 
 			if w, known := writable[s]; known && !w && !seen[s] {
 				seen[s] = true
 				fmt.Printf("             %s is read-only, so its writes are refused; a person can lend it again with --writable\n", s)
+			}
+		}
+	}
+	if names, all, ok := cur.Asks(); ok {
+		switch {
+		case all && hosted:
+			fmt.Printf("  agents     none: %s is a hosted model, so it asks only agents its file names (tools: Agent(kitchen))\n", a.Model)
+		case all:
+			fmt.Println("  agents     may ask any agent in the house, with ask_agent (Agent); each runs with only what it may reach itself")
+		default:
+			fmt.Printf("  agents     may ask %s, with ask_agent (Agent); each runs with only what it may reach itself\n", strings.Join(names, ", "))
+			if hosted {
+				fmt.Printf("             what they answer goes to %s, outside the house; jag outbound shows each request\n", provider)
 			}
 		}
 	}
