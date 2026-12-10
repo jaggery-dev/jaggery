@@ -19,6 +19,7 @@ import (
 	"github.com/jaggery-dev/jaggery/internal/airuntime"
 	"github.com/jaggery-dev/jaggery/internal/apps"
 	"github.com/jaggery-dev/jaggery/internal/compat"
+	"github.com/jaggery-dev/jaggery/internal/housekey"
 	"github.com/jaggery-dev/jaggery/internal/modelwatch"
 	"github.com/jaggery-dev/jaggery/internal/reach"
 	"github.com/jaggery-dev/jaggery/internal/shares"
@@ -131,6 +132,10 @@ type Report struct {
 	// the running agent; the newest claim in the house wins
 	// (tech-specs/house-chat.md).
 	ChatSince *time.Time `json:"chat_since,omitempty"`
+	// HTTPS is the house root for HTTPS this machine keeps, and whether it
+	// holds the house key (tech-specs/local-https.md). Set by the running
+	// agent.
+	HTTPS *housekey.Info `json:"https,omitempty"`
 	// ServesWeb: the agent holds port 80, so http://jaggery.local works
 	// without a port. Set by the running agent.
 	ServesWeb   bool      `json:"serves_web,omitempty"`
