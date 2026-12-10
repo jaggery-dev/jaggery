@@ -88,6 +88,17 @@ App fingerprints are a probe and a marker string; a device can answer like Jelly
 - **Pretending to be an AI runtime:** runtimes are only detected on `127.0.0.1`, so only a local program can, by taking Ollama's port while Ollama is stopped. Its models then appear, but new models wait for approval and approval pins their files, so it can't get prompts for an approved model it doesn't have.
 - **Attacking Ollama itself:** a web page can attack Ollama on `127.0.0.1:11434` directly, without Jaggery: Ollama decides which origins it accepts (`OLLAMA_ORIGINS`). If someone set `OLLAMA_ORIGINS=*`, any web page can use, pull and delete models. **Proposed:** `jag doctor` warns when a local runtime answers a cross-origin request with permissive CORS, next to the exposure check (G1). Issue to open.
 
+## The house key for HTTPS (track T)
+
+Added with T1 ([local-https.md](local-https.md)). The house key signs certificates; once devices trust the house root (T3), it decides what they accept as `chat.local`.
+
+| It can | Limited by |
+|---|---|
+| A rogue program running as the agent's user on a machine holding the key can impersonate any `.local` name to every device that trusts the house | Name constraints on the house key: no public names, no addresses; refused by Go, OpenSSL and NSS. Only always-on machines receive the key. `jag https rotate` after removing a machine (T3) |
+| An approved machine can report a root with a higher generation, and the house picks it | Devices don't trust that root, so `https://` fails loudly; `jag https status` shows each machine's root. An approved machine can already do worse |
+| A machine that says it isn't a laptop receives the key | Laptops are told apart by their own inventory, which an approved machine could fake. Approval is the line, as for everything else between agents |
+| A device on the network can still claim `ai.local` over mDNS | Once HTTPS is served (T2), it can't present a certificate the phone trusts, so `https://` fails loudly. `http://` is unchanged |
+
 ## Rogue content
 
 - **Models that run code:** formats that can run code when loaded (pickle-based files) are flagged on the page and wait for approval (G3/G4).
