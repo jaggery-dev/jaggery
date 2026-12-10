@@ -50,7 +50,7 @@ Run one command on each machine → they find each other, show up on one map, ge
 ## Explicitly out of scope for v1
 - Remote access from outside the house (recommend Tailscale; integrate later).
 - Per-person access control.
-- Trusted HTTPS for local names.
+- Trusted HTTPS for local names (in progress: [tech-specs/local-https.md](tech-specs/local-https.md)).
 - Splitting a single model across machines (that's exo's job).
 - Managing or installing apps (that's Umbrel/CasaOS's job).
 - Telemetry, or an account with us. No cloud service is *required*: hosted models are opt-in, through Jaggery's exit (allow-listed providers, spend caps, an outbound log; [docs/how-to/hosted-models.md](docs/how-to/hosted-models.md)).
