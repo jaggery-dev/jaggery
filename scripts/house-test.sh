@@ -249,6 +249,22 @@ for i in $(seq 1 "$agents"); do
 	if house "$i" '.name_claims' >/dev/null 2>&1; then fail "a$i reports a claim on the shared names from inside the house"; fi
 done
 
+# ---- The house root for HTTPS (track T1). The name holder makes it after
+# holding the names for two minutes; every other machine takes the same
+# root, and, not being laptops, the house key with it.
+house_root() { jq -r '.self.inventory.https.fingerprint // ""' "$WORK/a$1/house.json"; }
+one_house_root() { # <machines>
+	local first
+	first=$(house_root 1)
+	[ -n "$first" ] || return 1
+	for i in $(seq 1 "$1"); do
+		[ "$(house_root "$i")" = "$first" ] && house "$i" '.self.inventory.https.has_key' >/dev/null || return 1
+	done
+}
+wait_for 200 "every machine keeps one house root and its key" one_house_root "$agents"
+[ "$(on 1 "$JAG" https status | grep -c 'the house key')" -eq "$agents" ] || fail "jag https status doesn't show every machine holding the house key: $(on 1 "$JAG" https status)"
+[ "$(on 2 "$JAG" https status --json | jq -r '.data.root.fingerprint')" = "$(house_root 1)" ] || fail "jag https status --json shows another root"
+
 # ---- App names, answered and forwarded (track W2). An app on a machine
 # that isn't the name holder, named there, is found over mDNS at the
 # holder's address and opened by its name through the holder: a page, a
@@ -376,6 +392,8 @@ for i in $(seq 1 "$agents"); do
 done
 remote_sees_all() { house "$remote" "[.peers[] | select(.trust == \"approved\" and .reachable)] | length == $agents"; }
 wait_for 90 "a$remote trusts and reaches every machine" remote_sees_all
+
+wait_for 90 "a$remote, joined late, takes the house root and its key" one_house_root "$remote"
 
 # ---- Scenario 5: an update rolls out (U1-U3, R1). The name holder installs
 # it first; the rest follow once it has proven itself. One machine can't

@@ -154,6 +154,7 @@ func collectInventory() inventory.Report {
 		r.Shares = shares.Infos(dir, time.Now())
 		r.Agents = agentInfos(dir)
 		r.ChatSince = loadChatClaim(dir)
+		r.HTTPS = houseInfo(dir)
 	}
 	if addr, ok := lanAddr(); ok {
 		r.Apps = appCache.Get(context.Background(), addr, time.Now())
