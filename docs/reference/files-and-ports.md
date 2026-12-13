@@ -45,6 +45,7 @@ AI runtimes the agent looks for on its own machine: Ollama 11434, LM Studio 1234
 | `releases/` | Builds kept to pass on to machines without GitHub access | No |
 | `github-token` | Optional GitHub token for update checks; raises GitHub's rate limit | Yes, `0600` |
 | `https.json` | The house root for HTTPS, and on machines that aren't laptops the house key that signs certificates for `.local` names (`0600`) | No: `jag https status` shows it |
+| `https-rotate.json` | Machines forgotten here while they held the house key, so `jag doctor` reminds you to replace it | No: `jag https rotate` clears it |
 | `state.json` | The state format's version, for upgrades and rollbacks | No |
 
 Inside each writable share, `.jaggery-versions/` keeps old copies of changed files for 30 days.

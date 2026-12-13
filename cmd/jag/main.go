@@ -863,6 +863,11 @@ func forget(args []string) error {
 		return err
 	}
 	fmt.Printf("forgot %s (%s)\n", peer.Name, peer.MachineID)
+	if dir, err := identity.StateDir(); err == nil {
+		if advice := noteForgottenKeyHolder(dir, loadHouse(), peer.MachineID, peer.Name); advice != "" {
+			fmt.Println(advice)
+		}
+	}
 	return nil
 }
 

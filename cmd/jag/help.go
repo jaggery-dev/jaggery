@@ -64,7 +64,9 @@ jag ping 1a2b.
 
 Removes a machine from this machine's list, for example jag forget 1a2b, and
 remembers that it was removed so another machine's list doesn't approve it
-again. Run it on each machine when one has left the house for good.
+again. Run it on each machine when one has left the house for good. If the
+machine held the house key for HTTPS, it says so: replace the key with
+jag https rotate.
 `
 	doctorHelp = `usage: jag doctor
 

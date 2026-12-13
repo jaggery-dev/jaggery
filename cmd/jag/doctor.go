@@ -91,6 +91,11 @@ func doctor() error {
 	}
 	add(checkWeb())
 	add(checkHTTPS(loadHouse()))
+	if dir, err := identity.StateDir(); err == nil {
+		if r, ok := checkRotate(dir, loadHouse().Self.Inventory.HTTPS); ok {
+			add(r)
+		}
+	}
 	add(checkNameClaims(loadHouse()))
 	add(checkHolderHears(id, loadHouse(), usable))
 

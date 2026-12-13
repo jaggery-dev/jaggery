@@ -94,7 +94,7 @@ Added with T1 ([local-https.md](local-https.md)). The house key signs certificat
 
 | It can | Limited by |
 |---|---|
-| A rogue program running as the agent's user on a machine holding the key can impersonate any `.local` name to every device that trusts the house | Name constraints on the house key: no public names, no addresses; refused by Go, OpenSSL and NSS. Only always-on machines receive the key. `jag https rotate` after removing a machine (T3) |
+| A rogue program running as the agent's user on a machine holding the key can impersonate any `.local` name to every device that trusts the house | Name constraints on the house key: no public names, no addresses; refused by Go, OpenSSL and NSS. Only always-on machines receive the key. `jag https rotate` after removing a machine, which `jag forget` and `jag doctor` recommend |
 | An approved machine can report a root with a higher generation, and the house picks it | Devices don't trust that root, so `https://` fails loudly; `jag https status` shows each machine's root. An approved machine can already do worse |
 | A machine that says it isn't a laptop receives the key | Laptops are told apart by their own inventory, which an approved machine could fake. Approval is the line, as for everything else between agents |
 | A device on the network can still claim `ai.local` over mDNS | On `https://`, it can't present a certificate the phone trusts, so `https://` fails loudly. `http://` is unchanged |

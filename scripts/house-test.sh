@@ -281,6 +281,10 @@ fake_app serve "$(addr "$appm")" 7997 >/dev/null 2>&1 &
 appweb=$!
 on "$appm" python3 "$SCRIPTS/fake-app.py" serve 127.0.0.1 7996 >/dev/null 2>&1 &
 hiddenweb=$!
+# Detection runs as the app is added and is kept for a minute: wait for the
+# fake app to answer first, or a slow start leaves it unlisted that long.
+fake_up() { on "$appm" curl -s -m 2 -o /dev/null "http://$(addr "$appm"):7997/"; }
+wait_for 20 "a$appm's fake app answers" fake_up
 on "$appm" "$JAG" apps add Echo --port 7997 >/dev/null
 on "$appm" "$JAG" apps add Hidden --port 7996 >/dev/null
 wait_for 60 "a$appm lists its fake app" own_app "$appm" Echo
@@ -310,12 +314,13 @@ wait_for 60 "a$appm, holding the key, serves https://ai.local too" ai_on_appm
 if on "$appm" curl -s -m 5 --cacert "$WORK/house.crt" --resolve "evil.local:443:$(addr "$holder")" https://evil.local/ >/dev/null 2>&1; then
 	fail "the holder gave a certificate for a name the house doesn't answer for"
 fi
-on 1 "$JAG" https status | grep -q "serving HTTPS on 443" || fail "jag https status doesn't show who serves HTTPS"
+grep -q "serving HTTPS on 443" <<<"$(on 1 "$JAG" https status)" || fail "jag https status doesn't show who serves HTTPS"
 echo "ok: https://echo.local and https://ai.local verify against the house root, on the holder and on a$appm"
 # Trusting the house (T3): /trust shows the fingerprint jag https status
 # shows, and its .crt is the root jag https root prints.
 fp=$(on 1 "$JAG" https status --json | jq -r '.data.root.fingerprint')
-on "$appm" curl -sf -m 5 "http://$(addr "$holder"):7373/trust" | grep -qF "$fp" || fail "/trust doesn't show the fingerprint $fp"
+trust_page=$(on "$appm" curl -sf -m 5 "http://$(addr "$holder"):7373/trust") || fail "/trust didn't open on the holder"
+grep -qF "$fp" <<<"$trust_page" || fail "/trust doesn't show the fingerprint $fp"
 on "$appm" curl -sf -m 5 -o "$WORK/trust.crt" "http://$(addr "$holder"):7373/trust/house.crt" || fail "/trust/house.crt didn't download"
 [ "$(openssl x509 -inform DER -in "$WORK/trust.crt" -outform PEM)" = "$(openssl x509 -in "$WORK/house.crt")" ] || fail "/trust/house.crt isn't the house root"
 doctor_https() { # doctor exits 4 when anything warns: read its output, not its status
@@ -325,6 +330,19 @@ doctor_https() { # doctor exits 4 when anything warns: read its output, not its 
 }
 wait_for 30 "jag doctor on the holder passes its https check" doctor_https
 echo "ok: /trust offers the house root with the fingerprint jag https status shows"
+# Replacing the house root (T3): rotated on a machine that isn't the
+# holder, the whole house moves to it, with the key; the holder's
+# certificates then verify against the new root and not the old one.
+printf 'y\n' | on "$appm" "$JAG" https rotate >"$WORK/rotate.log" 2>&1 || { cat "$WORK/rotate.log" >&2; fail "jag https rotate failed on a$appm"; }
+new_fp=$(on "$appm" "$JAG" https status --json | jq -r '.data.root.fingerprint')
+[ "$new_fp" != "$fp" ] && [ "$(on "$appm" "$JAG" https status --json | jq -r '.data.root.generation')" = 2 ] || fail "jag https rotate didn't make a generation 2 root"
+moved() { for i in $(seq 1 "$agents"); do [ "$(house_root "$i")" = "$new_fp" ] && house "$i" '.self.inventory.https.has_key' >/dev/null || return 1; done; }
+wait_for 60 "every machine moves to the rotated root, with its key" moved
+on "$holder" "$JAG" https root >"$WORK/house2.crt"
+https_new() { on "$appm" curl -sf -m 5 --cacert "$WORK/house2.crt" --resolve "ai.local:443:$(addr "$holder")" https://ai.local/v1/models | jq -e .data; }
+wait_for 60 "https://ai.local on the holder verifies against the rotated root" https_new
+if https_get ai.local "$(addr "$holder")" /v1/models >/dev/null 2>&1; then fail "the holder's certificate still verifies against the old root"; fi
+echo "ok: the house moved to a rotated root, and the old one no longer verifies"
 on "$appm" "$JAG" apps name Echo --remove >/dev/null
 gone_echo() { ! on "$appm" python3 "$SCRIPTS/fake-app.py" mdns echo.local >/dev/null 2>&1; }
 wait_for 60 "echo.local stops answering once the name is removed" gone_echo

@@ -131,7 +131,9 @@ usage: jag forget <id>
 
 Removes a machine from this machine's list, for example jag forget 1a2b, and
 remembers that it was removed so another machine's list doesn't approve it
-again. Run it on each machine when one has left the house for good.
+again. Run it on each machine when one has left the house for good. If the
+machine held the house key for HTTPS, it says so: replace the key with
+jag https rotate.
 ```
 
 ## jag models
@@ -298,6 +300,7 @@ includes).
 usage: jag https status    the house root for HTTPS, and which machines hold its key
        jag https root      print the house root, to save as a .crt file
        jag https trust     add the house root to this machine's trust store
+       jag https rotate    replace the house root, after a machine holding its key was lost
 
 Machines holding the house key serve https://jaggery.local, https://ai.local
 and app names on port 443. A device opens them without a warning once it
@@ -313,6 +316,10 @@ answering for jaggery.local makes it by itself; every machine in the house
 keeps the root, and machines that aren't laptops keep the key that signs
 certificates. A laptop keeps the key only if it made it. Compare the
 fingerprint here with the one a phone shows when it trusts the house.
+
+jag https rotate makes a new root and key; the house moves to it within a
+minute, and every device has to trust the house again. Do it when a machine
+that held the key is lost or leaves the house (jag forget says when).
 ```
 
 ## jag files
