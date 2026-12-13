@@ -18,6 +18,7 @@ Most files open with a **Status** line: read it first.
 | File | Area |
 |---|---|
 | [app-names.md](app-names.md) | Short names for the house's apps, like `chat.local`, answered and forwarded by the name holder (track W) |
+| [local-https.md](local-https.md) | HTTPS for `jaggery.local`, `ai.local` and app names, from a house certificate authority phones trust once (track T) |
 | [shared-folders.md](shared-folders.md) | Folders lent to models and agents through `ai.local/mcp` (track S) |
 | [house-agents.md](house-agents.md) | Agents for the house from Claude Code agent files and Agent Skills: a model, skills and MCP tools, offered on `ai.local` as `agent/<name>` (track M, proposed) |
 | [house-chat.md](house-chat.md) | A chat for the whole house on the page, fitted to each model's real context, with memory the house can see and clear (track C, proposed) |

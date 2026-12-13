@@ -40,7 +40,7 @@ Each was agreed as proposed on 2026-10-21. Decisions 2 to 4 are checked again in
 
 ## Not in this track
 
-- **HTTPS.** Public authorities don't issue certificates for `.local`, so app names stay `http://`. That leaves passkeys (which need a secure page) and the plain-HTTP Wi-Fi exposure unsolved. Jaggery already runs a private CA for pairing; whether it should also issue certificates for the house's app names (and how phones would come to trust it) is a separate question for its own spec.
+- **HTTPS.** Public authorities don't issue certificates for `.local`, so app names stay `http://`. That leaves passkeys (which need a secure page) and the plain-HTTP Wi-Fi exposure unsolved. Pairing doesn't use a certificate authority (each machine signs its own certificate and peers pin its key), so the house would need one of its own. That, and how phones come to trust it, is in [local-https.md](local-https.md) (track T).
 - **Sign-in.** No accounts, no single sign-on, no gate in front of apps: ROADMAP's "won't do" list.
 - **Paths** (`house.local/chat`). Most apps break under a sub-path; a name per app is the only form that works for all of them.
 

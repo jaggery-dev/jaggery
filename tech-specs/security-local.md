@@ -108,4 +108,4 @@ App fingerprints are a probe and a marker string; a device can answer like Jelly
 | Duplicate machine names flagged where approval is offered | No |
 | `jag doctor` warns on permissive CORS on a local runtime | No |
 | Prompt-injection docs | Yes |
-| Re-run this review when per-person keys (K1) or HTTPS on local names are designed | — |
+| Re-run this review when per-person keys (K1) or HTTPS on local names are designed; HTTPS is designed in [local-https.md](local-https.md), which lists the new cases | — |
