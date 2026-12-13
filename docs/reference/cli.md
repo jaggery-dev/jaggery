@@ -28,7 +28,7 @@ usage:
   jag mcp             MCP servers agents can use (jag mcp add <name> <url>)
   jag files [log]     what models and agents read and changed in shares (jag files restore)
   jag chat            where the house chat on the page lives (jag chat here moves it)
-  jag https status    the house root for HTTPS, and which machines hold its key (jag https root)
+  jag https status    the house root for HTTPS; trust it with jag https trust or http://jaggery.local/trust
   jag version         show this build's version
   jag licences        the licences of Jaggery and the software built into it
   jag update          install the newest release (--check, --rollback)
@@ -297,18 +297,22 @@ includes).
 ```
 usage: jag https status    the house root for HTTPS, and which machines hold its key
        jag https root      print the house root, to save as a .crt file
+       jag https trust     add the house root to this machine's trust store
 
 Machines holding the house key serve https://jaggery.local, https://ai.local
-and app names on port 443. A device or program opens them without a warning
-once it trusts the house root: jag https root > house.crt saves it, and
-curl --cacert house.crt https://ai.local/v1/models uses it. http:// keeps
-working everywhere.
+and app names on port 443. A device opens them without a warning once it
+trusts the house root: open http://jaggery.local/trust on a phone or another
+computer for the steps, or run jag https trust on a house machine (it shows
+the root's fingerprint and the commands, and asks first). Programs can use the
+root too: jag https root > house.crt, then
+curl --cacert house.crt https://ai.local/v1/models. http:// keeps working
+everywhere.
 
-The house root is the house's own certificate authority. The machine answering for jaggery.local makes it by itself;
-every machine in the house keeps the root, and machines that aren't laptops
-keep the key that signs certificates. A laptop keeps the key only if it made
-it. Compare the fingerprint here with the one a phone shows when it trusts
-the house.
+The house root is the house's own certificate authority. The machine
+answering for jaggery.local makes it by itself; every machine in the house
+keeps the root, and machines that aren't laptops keep the key that signs
+certificates. A laptop keeps the key only if it made it. Compare the
+fingerprint here with the one a phone shows when it trusts the house.
 ```
 
 ## jag files

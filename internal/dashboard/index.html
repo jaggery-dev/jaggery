@@ -826,7 +826,7 @@ function settingsView(ms) {
   const others = ms.filter(m => !m.self);
   const forget = others.length ? others[others.length - 1] : null;
   return `<div class="settings">
-    <nav class="subnav" aria-label="Settings"><a href="#/settings/updates">Updates</a><a href="#/settings/machines">Machines</a><a href="#/settings/hosted">Hosted models</a><a href="#/settings/about">About</a></nav>
+    <nav class="subnav" aria-label="Settings"><a href="#/settings/updates">Updates</a><a href="#/settings/machines">Machines</a><a href="#/settings/hosted">Hosted models</a><a href="#/settings/https">HTTPS</a><a href="#/settings/about">About</a></nav>
     <div>
       <section id="s-updates"><h2>Updates</h2>
         <p>Updates roll out one machine at a time and undo themselves if a build won't start. Each machine checks GitHub for a new release every 30 minutes. That's the only thing Jaggery itself sends out.</p>
@@ -839,6 +839,10 @@ function settingsView(ms) {
       <section id="s-hosted"><h2>Hosted models</h2>
         <p>Nothing goes to a company's AI unless someone adds a provider, with a spending cap, in <code>providers.json</code> on the machine that holds the key. Every request is kept word for word.</p>
         ${well("jag outbound", "See what left the house today")}</section>
+      <section id="s-https"><h2>HTTPS</h2>
+        <p>Each device that trusts the house opens <code>https://jaggery.local</code>, <code>https://ai.local</code> and the apps' names without a warning. Do it once per device; <code>http://</code> keeps working either way.</p>
+        ${inv(self).https ? `<p class="muted">The house's certificate fingerprint starts <code>${esc(inv(self).https.fingerprint.slice(0, 23))}</code>.</p>` : ""}
+        <p><a class="btn primary" href="/trust">Trust this house on this device</a></p></section>
       <section id="s-about"><h2>About</h2>
         <p>This page is served by <b style="color:var(--ink)">${esc(self.name)}</b>${inv(self).version ? `, running jag <code>${esc(inv(self).version)}</code>` : ""}. It asks only this machine's agent for the house, and nothing on it leaves the house.</p></section>
     </div></div>`;

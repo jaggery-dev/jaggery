@@ -1,11 +1,14 @@
 package housekey
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
+	"encoding/xml"
 	"math/big"
 	"net"
 	"os"
@@ -240,5 +243,33 @@ func TestIssuedCertificateWorksOverTLS(t *testing.T) {
 	}
 	if _, err := h.RootOnly().Issue("chat.local", now); err == nil {
 		t.Error("a root-only copy issued a certificate")
+	}
+}
+
+// The profile is a property list carrying exactly the root, with ids that
+// stay the same for one root and differ for another.
+func TestMobileConfig(t *testing.T) {
+	h, _ := New(1, "nas", now)
+	other, _ := New(1, "nas", now)
+	raw := h.MobileConfig()
+	var doc struct {
+		Data []string `xml:"dict>array>dict>data"`
+	}
+	if err := xml.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("not XML: %v\n%s", err, raw)
+	}
+	if len(doc.Data) != 1 || doc.Data[0] != base64.StdEncoding.EncodeToString(h.Root) {
+		t.Fatalf("the profile doesn't carry the root: %v", doc.Data)
+	}
+	for _, want := range []string{"com.apple.security.root", "Jaggery house root 1", "<string>Configuration</string>"} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if !bytes.Equal(raw, h.MobileConfig()) {
+		t.Error("the same root gave two profiles")
+	}
+	if bytes.Equal(raw, other.MobileConfig()) {
+		t.Error("two roots gave one profile")
 	}
 }

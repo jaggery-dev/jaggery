@@ -28,18 +28,22 @@ import (
 
 const httpsHelp = `usage: jag https status    the house root for HTTPS, and which machines hold its key
        jag https root      print the house root, to save as a .crt file
+       jag https trust     add the house root to this machine's trust store
 
 Machines holding the house key serve https://jaggery.local, https://ai.local
-and app names on port 443. A device or program opens them without a warning
-once it trusts the house root: jag https root > house.crt saves it, and
-curl --cacert house.crt https://ai.local/v1/models uses it. http:// keeps
-working everywhere.
+and app names on port 443. A device opens them without a warning once it
+trusts the house root: open http://jaggery.local/trust on a phone or another
+computer for the steps, or run jag https trust on a house machine (it shows
+the root's fingerprint and the commands, and asks first). Programs can use the
+root too: jag https root > house.crt, then
+curl --cacert house.crt https://ai.local/v1/models. http:// keeps working
+everywhere.
 
-The house root is the house's own certificate authority. The machine answering for jaggery.local makes it by itself;
-every machine in the house keeps the root, and machines that aren't laptops
-keep the key that signs certificates. A laptop keeps the key only if it made
-it. Compare the fingerprint here with the one a phone shows when it trusts
-the house.
+The house root is the house's own certificate authority. The machine
+answering for jaggery.local makes it by itself; every machine in the house
+keeps the root, and machines that aren't laptops keep the key that signs
+certificates. A laptop keeps the key only if it made it. Compare the
+fingerprint here with the one a phone shows when it trusts the house.
 `
 
 // housePath is where an approved machine fetches the house root, with the
@@ -319,8 +323,11 @@ type httpsMachine struct {
 }
 
 func httpsCmd(args []string) error {
-	if len(args) != 1 || (args[0] != "status" && args[0] != "root") {
-		return usagef("jag https takes status or root, for example jag https status")
+	if len(args) != 1 || (args[0] != "status" && args[0] != "root" && args[0] != "trust") {
+		return usagef("jag https takes status, root or trust, for example jag https status")
+	}
+	if args[0] == "trust" {
+		return httpsTrust(os.Stdin, os.Stdout)
 	}
 	dir, err := identity.StateDir()
 	if err != nil {
@@ -370,6 +377,7 @@ func printHTTPSStatus(w io.Writer, st httpsStatus) {
 	} else {
 		fmt.Fprintf(w, "house root   %s\n", st.Root.Fingerprint)
 		fmt.Fprintf(w, "             generation %d, made %s by %s\n", st.Root.Generation, st.Root.Made.Local().Format("2006-01-02"), st.Root.MadeBy)
+		fmt.Fprintln(w, "             trust it: http://jaggery.local/trust on a phone, jag https trust here")
 	}
 	if len(st.Machines) == 0 {
 		return

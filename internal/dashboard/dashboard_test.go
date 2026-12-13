@@ -33,3 +33,29 @@ func TestPageStaysInTheHouse(t *testing.T) {
 		}
 	}
 }
+
+// The trust page names the fingerprint and both downloads, fetches nothing
+// from elsewhere, and says what to do when there is no root yet.
+func TestTrustPage(t *testing.T) {
+	fp := "AB CD EF"
+	page := string(Trust(fp, 2))
+	for _, want := range []string{fp, `href="/trust/house.mobileconfig"`, `href="/trust/house.crt"`, "Jaggery house root 2", "jag https status"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if regexp.MustCompile(`<(script|link|img|iframe)\b`).MatchString(page) || strings.Contains(page, "url(") {
+		t.Error("the trust page loads something")
+	}
+	for _, u := range regexp.MustCompile(`https?://[^\s"'<>]+`).FindAllString(page, -1) {
+		if !strings.Contains(u, ".local") {
+			t.Errorf("the trust page names an address outside the house: %s", u)
+		}
+	}
+	if none := string(Trust("", 0)); !strings.Contains(none, "no certificate yet") || strings.Contains(none, "house.crt") {
+		t.Errorf("without a root:\n%s", none)
+	}
+	if strings.Contains(string(Trust("<b>", 1)), "<b><") {
+		t.Error("the fingerprint isn't escaped")
+	}
+}

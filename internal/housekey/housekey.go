@@ -19,6 +19,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -351,4 +352,69 @@ func Save(dir string, h *House) error {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+// MobileConfig is a configuration profile that installs the root on an
+// iPhone, iPad or Mac. Its ids come from the root's fingerprint, so opening
+// the same root's profile again replaces it rather than adding another. It
+// isn't signed: the device calls it unverified, and the fingerprint on the
+// trust page is the check.
+func (h *House) MobileConfig() []byte {
+	sum := sha256.Sum256(h.Root)
+	id := fmt.Sprintf("%X", sum[:8])
+	var b bytes.Buffer
+	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>PayloadContent</key>
+	<array>
+		<dict>
+			<key>PayloadCertificateFileName</key>
+			<string>jaggery-house.cer</string>
+			<key>PayloadContent</key>
+			<data>`)
+	b.WriteString(base64.StdEncoding.EncodeToString(h.Root))
+	fmt.Fprintf(&b, `</data>
+			<key>PayloadDescription</key>
+			<string>The house's certificate authority, limited to .local names.</string>
+			<key>PayloadDisplayName</key>
+			<string>Jaggery house root %[1]d</string>
+			<key>PayloadIdentifier</key>
+			<string>dev.jaggery.house-root.%[2]s</string>
+			<key>PayloadType</key>
+			<string>com.apple.security.root</string>
+			<key>PayloadUUID</key>
+			<string>%[3]s</string>
+			<key>PayloadVersion</key>
+			<integer>1</integer>
+		</dict>
+	</array>
+	<key>PayloadDescription</key>
+	<string>Lets this device open https://jaggery.local, https://ai.local and the house's apps without a warning. It can't be used for any other website.</string>
+	<key>PayloadDisplayName</key>
+	<string>Jaggery house</string>
+	<key>PayloadIdentifier</key>
+	<string>dev.jaggery.house.%[2]s</string>
+	<key>PayloadRemovalDisallowed</key>
+	<false/>
+	<key>PayloadType</key>
+	<string>Configuration</string>
+	<key>PayloadUUID</key>
+	<string>%[4]s</string>
+	<key>PayloadVersion</key>
+	<integer>1</integer>
+</dict>
+</plist>
+`, h.Generation, id, uuidFrom(sum[:], 1), uuidFrom(sum[:], 2))
+	return b.Bytes()
+}
+
+// uuidFrom makes a version-4-shaped UUID from a hash and a salt, the same
+// every time for the same root.
+func uuidFrom(sum []byte, salt byte) string {
+	u := sha256.Sum256(append([]byte{salt}, sum...))
+	u[6] = u[6]&0x0f | 0x40
+	u[8] = u[8]&0x3f | 0x80
+	return fmt.Sprintf("%X-%X-%X-%X-%X", u[0:4], u[4:6], u[6:8], u[8:10], u[10:16])
 }
