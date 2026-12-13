@@ -141,6 +141,8 @@ func helpFor(cmd string) (string, bool) {
 		return agentHelp, true
 	case "mcp":
 		return mcpHelp, true
+	case "https":
+		return httpsHelp, true
 	case "files":
 		return filesHelp, true
 	case "chat":

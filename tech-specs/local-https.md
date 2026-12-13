@@ -1,6 +1,6 @@
 # Jaggery: HTTPS for the house's names (track T)
 
-**Status: agreed 2026-12-10. Nothing is built yet; T1 is next.** Discussion belongs in the track's issue. When it ships, [docs/security.md](../docs/security.md) and [docs/how-it-works.md](../docs/how-it-works.md) change with it; until then they rightly say there is no HTTPS on the local names.
+**Status: agreed 2026-12-10. T1 built 2026-12-13; T2 is next.** Discussion belongs in the track's issue. When it ships, [docs/security.md](../docs/security.md) and [docs/how-it-works.md](../docs/how-it-works.md) change with it; until then they rightly say there is no HTTPS on the local names.
 
 **Goal:** a phone that has trusted the house once opens `https://jaggery.local`, `https://ai.local` and `https://chat.local` with no warning, and keeps doing so when the name holder changes.
 
@@ -51,7 +51,7 @@ phone ── https://chat.local ──▶ name holder :443 ── TLS: leaf ◀ 
 
 ## What this changes in the security review
 
-New cases for [security-local.md](security-local.md), added when T1 ships:
+New cases, now in [security-local.md](security-local.md):
 
 | It can | Limited by |
 |---|---|
@@ -70,7 +70,7 @@ New cases for [security-local.md](security-local.md), added when T1 ships:
 
 | # | Slice | Done when |
 |---|---|---|
-| T1 | **The house key.** Make the root and house key with name constraints; store them through `internal/compat`; report the root in the inventory; pick one house-wide; fetch the key over mutual TLS (not laptops). `jag https status`. | Test house: every machine reports the same root; always-on machines hold the key, a laptop doesn't; a certificate for `example.com` signed with the key fails Go's verification against the root. |
+| T1 | **The house key.** Make the root and house key with name constraints; store them through `internal/compat`; report the root in the inventory; pick one house-wide; fetch the key over mutual TLS (not laptops). `jag https status`. **Built 2026-12-13**, with a test-house scenario. | Test house: every machine reports the same root; always-on machines hold the key, a laptop doesn't; a certificate for `example.com` signed with the key fails Go's verification against the root. |
 | T2 | **443 on the name holder.** A certificate per name, picked by SNI; renewal; app-name forwarding on 443. | Test house: `curl --cacert root.crt https://ai.local/v1/models` and `https://echo.local` (the fake app) work; after the holder changes, both still verify. |
 | T3 | **Trusting the house.** `/trust` page, `.mobileconfig`, `jag https trust`, `jag https rotate`, the `jag doctor` check. | The fingerprint on `/trust` matches `jag https status`; `jag https trust` works on Linux and macOS. |
 | T4 | **Real devices for a week.** iPhone, Android with Chrome, Safari and Chrome on a Mac, Firefox; a passkey on a named app. | Per-platform notes in the docs are written from what happened; docs/security.md and how-it-works.md say what HTTPS covers. |
