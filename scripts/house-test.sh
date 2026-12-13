@@ -295,6 +295,23 @@ grep -q "hello from the fake app; Host echo.local; forwarded host echo.local" <<
 grep -qi "^X-Frame-Options: SAMEORIGIN" <<<"$page" || fail "the app's own headers were changed: $page"
 on "$appm" python3 "$SCRIPTS/fake-app.py" stream "$web" echo.local || fail "a streamed answer through echo.local was held back"
 on "$appm" python3 "$SCRIPTS/fake-app.py" ws "$web" echo.local || fail "a WebSocket through echo.local failed"
+# HTTPS (track T2): the names open on 443 for a device that trusts the
+# house root, from the holder and from any other machine holding the key,
+# so a phone whose cache points at the last holder still gets a good
+# certificate. A name the house doesn't answer for gets none.
+on "$holder" "$JAG" https root >"$WORK/house.crt" || fail "jag https root printed nothing on the holder"
+https_get() { on "$appm" curl -sf -m 5 --cacert "$WORK/house.crt" --resolve "$1:443:$2" "https://$1$3"; }
+wait_for 60 "https://echo.local opens through the holder" https_get echo.local "$(addr "$holder")" /
+grep -q "Host echo.local; forwarded host echo.local; forwarded proto https" <<<"$(https_get echo.local "$(addr "$holder")" /)" ||
+	fail "https://echo.local didn't reach the app as HTTPS: $(https_get echo.local "$(addr "$holder")" /)"
+https_get ai.local "$(addr "$holder")" /v1/models | jq -e '.data' >/dev/null || fail "https://ai.local/v1/models failed on the holder"
+ai_on_appm() { https_get ai.local "$(addr "$appm")" /v1/models | jq -e '.data'; }
+wait_for 60 "a$appm, holding the key, serves https://ai.local too" ai_on_appm
+if on "$appm" curl -s -m 5 --cacert "$WORK/house.crt" --resolve "evil.local:443:$(addr "$holder")" https://evil.local/ >/dev/null 2>&1; then
+	fail "the holder gave a certificate for a name the house doesn't answer for"
+fi
+on 1 "$JAG" https status | grep -q "serving HTTPS on 443" || fail "jag https status doesn't show who serves HTTPS"
+echo "ok: https://echo.local and https://ai.local verify against the house root, on the holder and on a$appm"
 on "$appm" "$JAG" apps name Echo --remove >/dev/null
 gone_echo() { ! on "$appm" python3 "$SCRIPTS/fake-app.py" mdns echo.local >/dev/null 2>&1; }
 wait_for 60 "echo.local stops answering once the name is removed" gone_echo

@@ -22,7 +22,7 @@ LIB_DIR=/usr/local/lib/jaggery
 UNIT=/etc/systemd/system/jaggery.service
 PLIST=/Library/LaunchDaemons/com.jaggery.agent.plist
 LABEL=com.jaggery.agent
-PORTS="7373 7374 80"
+PORTS="7373 7374 80 443"
 
 binary=""
 firewall=1

@@ -27,10 +27,15 @@ import (
 // it yet (T2).
 
 const httpsHelp = `usage: jag https status    the house root for HTTPS, and which machines hold its key
+       jag https root      print the house root, to save as a .crt file
 
-Jaggery gives the house its own certificate authority, so devices that trust
-it once can open https://jaggery.local, https://ai.local and app names
-without a warning. The machine answering for jaggery.local makes it by itself;
+Machines holding the house key serve https://jaggery.local, https://ai.local
+and app names on port 443. A device or program opens them without a warning
+once it trusts the house root: jag https root > house.crt saves it, and
+curl --cacert house.crt https://ai.local/v1/models uses it. http:// keeps
+working everywhere.
+
+The house root is the house's own certificate authority. The machine answering for jaggery.local makes it by itself;
 every machine in the house keeps the root, and machines that aren't laptops
 keep the key that signs certificates. A laptop keeps the key only if it made
 it. Compare the fingerprint here with the one a phone shows when it trusts
@@ -118,6 +123,7 @@ var holderSince time.Time
 // syncHouseKey runs after each scan: it makes the house root, takes the
 // house's choice from a peer, or fetches the house key it should hold.
 func syncHouseKey(ctx context.Context, id *identity.Identity, store *home.Store, dir string, now time.Time) {
+	defer refreshHouseNow(dir)
 	snap := loadHouse()
 	if snap.Holder != id.ID {
 		holderSince = time.Time{}
@@ -182,6 +188,16 @@ func syncHouseKey(ctx context.Context, id *identity.Identity, store *home.Store,
 			return
 		}
 	}
+}
+
+// refreshHouseNow loads the house root for the HTTPS port.
+func refreshHouseNow(dir string) {
+	h, err := housekey.Load(dir)
+	if err != nil {
+		houseNow.Store(nil)
+		return
+	}
+	houseNow.Store(h)
 }
 
 // fetchHouse asks an approved peer for the house root over mutual TLS.
@@ -298,11 +314,13 @@ type httpsMachine struct {
 	Self      bool           `json:"self,omitempty"`
 	Reachable bool           `json:"reachable"`
 	Root      *housekey.Info `json:"root,omitempty"`
+	// ServesHTTPS: it listens on 443.
+	ServesHTTPS bool `json:"serves_https,omitempty"`
 }
 
 func httpsCmd(args []string) error {
-	if len(args) == 0 || args[0] != "status" || len(args) > 1 {
-		return usagef("jag https takes status, for example jag https status")
+	if len(args) != 1 || (args[0] != "status" && args[0] != "root") {
+		return usagef("jag https takes status or root, for example jag https status")
 	}
 	dir, err := identity.StateDir()
 	if err != nil {
@@ -310,6 +328,16 @@ func httpsCmd(args []string) error {
 	}
 	h, err := housekey.Load(dir)
 	if err != nil && !errors.Is(err, housekey.ErrNone) {
+		return err
+	}
+	if args[0] == "root" {
+		if jsonOutput {
+			return errJSONNotHere("jag https root")
+		}
+		if h == nil {
+			return codedError{"no_root", "jag https status", errors.New("this machine has no house root yet: the machine answering for jaggery.local makes one a few minutes after it starts holding the names; jag https status shows when it has")}
+		}
+		_, err := os.Stdout.Write(h.RootPEM())
 		return err
 	}
 	st := httpsStatus{}
@@ -320,12 +348,12 @@ func httpsCmd(args []string) error {
 	snap, err := house.Load(dir)
 	if err == nil {
 		self := snap.Self
-		st.Machines = append(st.Machines, httpsMachine{Name: self.Name, Self: true, Reachable: true, Root: st.Root})
+		st.Machines = append(st.Machines, httpsMachine{Name: self.Name, Self: true, Reachable: true, Root: st.Root, ServesHTTPS: self.Inventory.ServesHTTPS})
 		for _, p := range snap.Peers {
 			if p.Trust != home.Approved {
 				continue
 			}
-			st.Machines = append(st.Machines, httpsMachine{Name: p.Name, Reachable: p.Reachable, Root: p.Inventory.HTTPS})
+			st.Machines = append(st.Machines, httpsMachine{Name: p.Name, Reachable: p.Reachable, Root: p.Inventory.HTTPS, ServesHTTPS: p.Inventory.ServesHTTPS})
 		}
 	}
 	if jsonOutput {
@@ -364,6 +392,8 @@ func rootState(m httpsMachine, house *housekey.Info) string {
 		s = "no house root"
 	case house != nil && m.Root.Fingerprint != house.Fingerprint:
 		s = "another root: " + m.Root.Fingerprint[:23] + "…"
+	case m.Root.HasKey && m.ServesHTTPS:
+		s = "the house key, serving HTTPS on 443"
 	case m.Root.HasKey:
 		s = "the house key"
 	default:

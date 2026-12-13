@@ -65,7 +65,7 @@ usage:
   jag mcp             MCP servers agents can use (jag mcp add <name> <url>)
   jag files [log]     what models and agents read and changed in shares (jag files restore)
   jag chat            where the house chat on the page lives (jag chat here moves it)
-  jag https status    the house root for HTTPS, and which machines hold its key
+  jag https status    the house root for HTTPS, and which machines hold its key (jag https root)
   jag version         show this build's version
   jag licences        the licences of Jaggery and the software built into it
   jag update          install the newest release (--check, --rollback)
@@ -236,6 +236,7 @@ func up() error {
 		return err
 	}
 	defer api.Close()
+	lanServer = api
 
 	secure, err := serveSecureAPI(id, store, discovery.SecurePort)
 	if err != nil {
@@ -486,6 +487,7 @@ func watchPeers(ctx context.Context, id *identity.Identity, session *discovery.S
 		updateHouse(ctx, id, store)
 		if dir, err := identity.StateDir(); err == nil {
 			syncHouseKey(ctx, id, store, dir, time.Now())
+			ensureHTTPS(time.Now())
 		}
 
 		// Report first sightings and trust changes, reading trust back from

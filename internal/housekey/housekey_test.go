@@ -4,6 +4,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"math/big"
 	"net"
@@ -196,5 +197,48 @@ func TestFingerprintLooksLikeAnIPhonesOwn(t *testing.T) {
 	f := Fingerprint([]byte("x"))
 	if len(f) != 32*3-1 || strings.ToUpper(f) != f || strings.Count(f, " ") != 31 {
 		t.Fatalf("fingerprint %q", f)
+	}
+}
+
+// A certificate Issue makes is one a device trusting the root accepts for
+// that name, through a real TLS handshake, and for no other name.
+func TestIssuedCertificateWorksOverTLS(t *testing.T) {
+	h, _ := New(1, "nas", now)
+	cert, err := h.Issue("chat.local", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cert.Leaf.NotAfter.Sub(now); got != LeafLifetime {
+		t.Errorf("lasts %v, want %v", got, LeafLifetime)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(h.RootCert())
+	for name, want := range map[string]bool{"chat.local": true, "ai.local": false} {
+		l, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{*cert}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			if s, err := l.Accept(); err == nil {
+				_ = s.(*tls.Conn).Handshake()
+				s.Close()
+			}
+		}()
+		c, err := tls.Dial("tcp", l.Addr().String(), &tls.Config{RootCAs: roots, ServerName: name, Time: func() time.Time { return now }})
+		if err == nil {
+			c.Close()
+		}
+		l.Close()
+		if (err == nil) != want {
+			t.Errorf("%s: handshake error %v, want accepted %v", name, err, want)
+		}
+	}
+	for _, bad := range []string{"example.com", "a.b.local", "local", "192.0.2.10"} {
+		if _, err := h.Issue(bad, now); err == nil {
+			t.Errorf("issued a certificate for %q", bad)
+		}
+	}
+	if _, err := h.RootOnly().Issue("chat.local", now); err == nil {
+		t.Error("a root-only copy issued a certificate")
 	}
 }

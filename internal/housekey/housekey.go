@@ -16,6 +16,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
@@ -230,8 +231,55 @@ func limited(c *x509.Certificate) bool {
 	return len(c.PermittedIPRanges) == 0 && len(c.ExcludedIPRanges) == 2
 }
 
+// LeafLifetime is how long a certificate for a name lasts; Renew is how
+// much of it may be left before the name holder makes a new one.
+const (
+	LeafLifetime = 90 * 24 * time.Hour
+	Renew        = 30 * 24 * time.Hour
+)
+
+// Issue signs a certificate for one name with the house key, with a new key
+// of its own, ready for crypto/tls: the chain is the certificate and the
+// house key's, which devices check against the root they trust.
+func (h *House) Issue(name string, now time.Time) (*tls.Certificate, error) {
+	if !strings.HasSuffix(name, "."+Suffix) || strings.Count(name, ".") != 1 {
+		return nil, fmt.Errorf("%q isn't a .%s name", name, Suffix)
+	}
+	ca, caKey, err := h.Signer()
+	if err != nil {
+		return nil, err
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	serial, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
+	notAfter := now.Add(LeafLifetime)
+	if notAfter.After(ca.NotAfter) {
+		notAfter = ca.NotAfter
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: serial,
+		Subject:      pkix.Name{CommonName: name},
+		DNSNames:     []string{name},
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     notAfter,
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca, &key.PublicKey, caKey)
+	if err != nil {
+		return nil, fmt.Errorf("signing a certificate for %s: %w", name, err)
+	}
+	leaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, err
+	}
+	return &tls.Certificate{Certificate: [][]byte{der, h.Cert}, PrivateKey: key, Leaf: leaf}, nil
+}
+
 // Signer is the house key and its certificate, to sign certificates for
-// names (T2).
+// names.
 func (h *House) Signer() (*x509.Certificate, *ecdsa.PrivateKey, error) {
 	if !h.HasKey() {
 		return nil, nil, errors.New("this machine doesn't hold the house key")

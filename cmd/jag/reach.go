@@ -141,6 +141,7 @@ func collectInventory() inventory.Report {
 	r.Inbound = lastInbound.Load()
 	r.Update = lastUpdate.Load()
 	r.ServesWeb = servesWeb.Load()
+	r.ServesHTTPS = servesHTTPS.Load()
 	r.RunningSince = agentStarted
 	r.AIPaused = pausedHere()
 	r.Serves = servedAPIs()
