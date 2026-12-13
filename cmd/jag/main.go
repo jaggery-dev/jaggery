@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -65,7 +66,7 @@ usage:
   jag mcp             MCP servers agents can use (jag mcp add <name> <url>)
   jag files [log]     what models and agents read and changed in shares (jag files restore)
   jag chat            where the house chat on the page lives (jag chat here moves it)
-  jag https status    the house root for HTTPS, and which machines hold its key (jag https root)
+  jag https status    the house root for HTTPS; trust it with jag https trust or http://jaggery.local/trust
   jag version         show this build's version
   jag licences        the licences of Jaggery and the software built into it
   jag update          install the newest release (--check, --rollback)
@@ -278,7 +279,12 @@ func up() error {
 	defer restart(nil)
 
 	go watchNetwork(ctx, session, usable, netif.Usable, networkWait, os.Stdout)
-	go watchReach(ctx, id, store, served)
+	go watchReach(ctx, id, store, func() []int {
+		if servesHTTPS.Load() {
+			return append(slices.Clone(served), httpsPort)
+		}
+		return served
+	})
 	go watchSelf(ctx, restart)
 	go watchUpdates(ctx, id, store, stateDir)
 	go keepUpdate(ctx, stateDir)
@@ -1226,6 +1232,7 @@ func serveAgentAPI(id *identity.Identity, store *home.Store, port int) (*http.Se
 	})
 
 	mux.HandleFunc("POST "+pairing.JoinPath, joinHandler(id, store))
+	registerTrust(mux, identity.StateDir)
 
 	// The house's AI activity, for the dashboard: open to the LAN like the
 	// rest of it (decision 2: people in the house are trusted). Metadata only.

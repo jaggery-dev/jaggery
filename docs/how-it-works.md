@@ -70,6 +70,6 @@ Each machine checks GitHub for a new release on its channel every 30 minutes. Wi
 
 - Per-person keys: `ai.local` and the page answer anyone on your home network.
 - Windows, Android checks, NVIDIA checked on a home machine, AMD GPUs on macOS.
-- Trusting the house root on phones in a few taps (HTTPS on the local names works today for a device given the root by hand), remote access from outside the house.
+- Remote access from outside the house.
 
 The plan for each is in the [roadmap](../ROADMAP.md) and [tech-specs/plan.md](../tech-specs/plan.md).

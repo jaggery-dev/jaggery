@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Trust this house · Jaggery</title>
+<style>
+  :root {
+    --bg: oklch(0.18 0.012 55); --pan: oklch(0.22 0.014 55); --pan-2: oklch(0.28 0.016 55);
+    --line: oklch(0.30 0.016 55); --ink: oklch(0.94 0.02 80); --ink-2: oklch(0.80 0.025 75);
+    --ink-3: oklch(0.66 0.025 70); --gold: oklch(0.80 0.12 75); --indigo: oklch(0.72 0.10 265);
+    --indigo-ink: oklch(0.80 0.09 265); --ok: oklch(0.78 0.11 145);
+    --font: "Alegreya Sans", system-ui, sans-serif; --mono: "IBM Plex Mono", ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--bg); }
+  body { margin: 0 auto; max-width: 760px; padding: 40px 24px 80px; font: 17px/1.55 var(--font); color: var(--ink-2); background: var(--bg); -webkit-font-smoothing: antialiased; }
+  h1, h2 { color: var(--ink); margin: 0; }
+  h1 { font-size: 34px; line-height: 1.15; }
+  h2 { font-size: 20px; margin-top: 32px; }
+  p { margin: 12px 0 0; max-width: 62ch; }
+  a { color: var(--indigo-ink); text-underline-offset: 3px; }
+  code { font-family: var(--mono); font-size: 0.9em; color: var(--ink); }
+  .back { display: inline-block; margin-bottom: 24px; }
+  .print { margin-top: 24px; padding: 20px; background: var(--pan); border: 1px solid var(--line); border-radius: 14px; }
+  .print span { display: block; font-size: 14px; color: var(--ink-3); }
+  .print b { display: block; margin-top: 8px; font: 600 20px/1.6 var(--mono); color: var(--gold); letter-spacing: 0.02em; word-spacing: 0.15em; overflow-wrap: anywhere; }
+  .get { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 24px; }
+  .btn { display: inline-flex; align-items: center; padding: 11px 18px; border-radius: 10px; font: 700 17px/1.2 var(--font); text-decoration: none; background: var(--pan-2); color: var(--ink); }
+  .btn.primary { background: var(--indigo); color: oklch(0.18 0.03 265); }
+  ol { margin: 10px 0 0; padding-left: 22px; max-width: 62ch; }
+  li { margin-top: 6px; }
+  .muted { color: var(--ink-3); font-size: 15px; }
+</style>
+</head>
+<body>
+<a class="back" href="/">← The house</a>
+<h1>Trust this house</h1>
+{{if .Fingerprint}}
+<p>Once this device trusts the house, it opens <code>https://jaggery.local</code>, <code>https://ai.local</code> and the house's apps without a warning, and the apps can use passkeys and the camera. Do it once on each device. <code>http://</code> keeps working either way.</p>
+<p>The certificate only works for names ending in <code>.local</code>. It can't be used to pretend to be any other website.</p>
+
+<div class="print"><span>Its fingerprint (SHA-256). Check it matches <code>jag https status</code> on a machine in the house, and what your device shows when you install it.</span>
+<b>{{.Fingerprint}}</b></div>
+
+<div class="get">
+  <a class="btn primary" href="/trust/house.mobileconfig">iPhone, iPad or Mac</a>
+  <a class="btn" href="/trust/house.crt">Android, Windows or Linux</a>
+</div>
+
+<h2>iPhone and iPad</h2>
+<ol>
+  <li>Open this page in Safari and tap <b>iPhone, iPad or Mac</b>, then <b>Allow</b>.</li>
+  <li>Open Settings and tap <b>Profile Downloaded</b> near the top, then <b>Install</b>. It says “Not Verified”: that's expected, the fingerprint above is the check.</li>
+  <li>Go to Settings → General → About → Certificate Trust Settings, and switch on <b>Jaggery house root {{.Generation}}</b>. Both steps are needed.</li>
+</ol>
+
+<h2>Mac</h2>
+<ol>
+  <li>Download the profile with <b>iPhone, iPad or Mac</b>.</li>
+  <li>Open System Settings, click <b>Profile Downloaded</b> (or Privacy &amp; Security → Profiles), then <b>Install</b>.</li>
+</ol>
+<p class="muted">On a Mac running Jaggery, <code>jag https trust</code> does the same from the terminal.</p>
+
+<h2>Android</h2>
+<ol>
+  <li>Tap <b>Android, Windows or Linux</b> to download <code>house.crt</code>.</li>
+  <li>Open Settings and search for <b>CA certificate</b>. Choose Install a certificate → CA certificate → Install anyway, then pick <code>house.crt</code>.</li>
+</ol>
+<p class="muted">Chrome then trusts the house. Most other Android apps don't use certificates you add, so they may still warn.</p>
+
+<h2>Windows</h2>
+<ol>
+  <li>Download <code>house.crt</code> and open it. Choose Install Certificate → Local Machine.</li>
+  <li>Choose <b>Place all certificates in the following store</b>, then Browse → Trusted Root Certification Authorities, and finish.</li>
+</ol>
+
+<h2>Linux</h2>
+<p>On a machine running Jaggery, run <code>jag https trust</code>. Elsewhere, add <code>house.crt</code> to the system's certificates the way your distribution does.</p>
+
+<h2>Firefox</h2>
+<p>Firefox may keep its own list. If it still warns: Settings → Privacy &amp; Security → Certificates → View Certificates → Authorities → Import, pick <code>house.crt</code>, and tick <b>Trust this CA to identify websites</b>.</p>
+{{else}}
+<p>This house has no certificate yet. The machine answering for <code>jaggery.local</code> makes one a few minutes after it starts. Come back in a few minutes, or run <code>jag https status</code> on a machine in the house.</p>
+{{end}}
+</body>
+</html>

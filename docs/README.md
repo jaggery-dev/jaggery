@@ -21,6 +21,7 @@ One task per page.
 - [Put your own apps and links on the page](how-to/add-apps.md)
 - [Add a hosted model provider](how-to/hosted-models.md)
 - [Join a machine on another network](how-to/join-from-another-network.md) (a VPN, a cloud machine, another subnet)
+- [Open the house over HTTPS](how-to/https.md): trust the house once on each device
 - [Control updates](how-to/updates.md)
 - [Fix what `jag doctor` reports](how-to/troubleshoot.md)
 - [Uninstall](how-to/uninstall.md)

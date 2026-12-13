@@ -203,7 +203,7 @@ func reachHandler(id *identity.Identity) http.HandlerFunc {
 			http.Error(w, "no caller address", http.StatusBadRequest)
 			return
 		}
-		ports := reach.Allowed(req.Ports, discovery.AgentPort, discovery.SecurePort, discovery.WebPort)
+		ports := reach.Allowed(req.Ports, discovery.AgentPort, discovery.SecurePort, discovery.WebPort, httpsPort)
 		report := reach.Report{
 			CheckedBy: id.Name,
 			CheckedAt: time.Now().UTC(),
@@ -224,7 +224,8 @@ func reachHandler(id *identity.Identity) http.HandlerFunc {
 
 // watchReach asks a reachable approved peer to dial this machine back, soon
 // after start and then periodically, and reports newly blocked ports.
-func watchReach(ctx context.Context, id *identity.Identity, store *home.Store, ports []int) {
+// ports is read each time: 443 joins once this machine serves it.
+func watchReach(ctx context.Context, id *identity.Identity, store *home.Store, servedPorts func() []int) {
 	timer := time.NewTimer(reachFirst)
 	defer timer.Stop()
 	var lastBlocked, lastExposed string
@@ -236,6 +237,7 @@ func watchReach(ctx context.Context, id *identity.Identity, store *home.Store, p
 		}
 		timer.Reset(reachInterval)
 
+		ports := servedPorts()
 		report, peer, ok := askAnyPeer(ctx, id, store, ports)
 		if !ok {
 			continue // nobody to ask yet; a house of one has no inbound to check

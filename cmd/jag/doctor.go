@@ -90,6 +90,7 @@ func doctor() error {
 		add(checkResolves(name))
 	}
 	add(checkWeb())
+	add(checkHTTPS(loadHouse()))
 	add(checkNameClaims(loadHouse()))
 	add(checkHolderHears(id, loadHouse(), usable))
 

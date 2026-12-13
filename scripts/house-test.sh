@@ -312,6 +312,19 @@ if on "$appm" curl -s -m 5 --cacert "$WORK/house.crt" --resolve "evil.local:443:
 fi
 on 1 "$JAG" https status | grep -q "serving HTTPS on 443" || fail "jag https status doesn't show who serves HTTPS"
 echo "ok: https://echo.local and https://ai.local verify against the house root, on the holder and on a$appm"
+# Trusting the house (T3): /trust shows the fingerprint jag https status
+# shows, and its .crt is the root jag https root prints.
+fp=$(on 1 "$JAG" https status --json | jq -r '.data.root.fingerprint')
+on "$appm" curl -sf -m 5 "http://$(addr "$holder"):7373/trust" | grep -qF "$fp" || fail "/trust doesn't show the fingerprint $fp"
+on "$appm" curl -sf -m 5 -o "$WORK/trust.crt" "http://$(addr "$holder"):7373/trust/house.crt" || fail "/trust/house.crt didn't download"
+[ "$(openssl x509 -inform DER -in "$WORK/trust.crt" -outform PEM)" = "$(openssl x509 -in "$WORK/house.crt")" ] || fail "/trust/house.crt isn't the house root"
+doctor_https() { # doctor exits 4 when anything warns: read its output, not its status
+	local out
+	out=$(on "$holder" "$JAG" doctor 2>&1 || true)
+	grep -q "✓ https" <<<"$out"
+}
+wait_for 30 "jag doctor on the holder passes its https check" doctor_https
+echo "ok: /trust offers the house root with the fingerprint jag https status shows"
 on "$appm" "$JAG" apps name Echo --remove >/dev/null
 gone_echo() { ! on "$appm" python3 "$SCRIPTS/fake-app.py" mdns echo.local >/dev/null 2>&1; }
 wait_for 60 "echo.local stops answering once the name is removed" gone_echo
