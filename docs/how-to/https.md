@@ -41,6 +41,16 @@ curl --cacert house.crt https://ai.local/v1/models
 
 Most tools take the same file through their usual setting, such as `SSL_CERT_FILE` or `REQUESTS_CA_BUNDLE`.
 
+## Replace the house's certificate
+
+Do this when a machine that held the house key was lost, stolen, or left the house for good; `jag forget` and `jag doctor` say when. On a machine that isn't a laptop:
+
+```sh
+jag https rotate
+```
+
+It asks first. The whole house moves to the new certificate within a minute (`jag https status` shows each machine). Then, on each device, trust the new one from `http://jaggery.local/trust` and remove the old one: on an iPhone or Mac under Settings → General → VPN & Device Management, on Android under Settings → Security → Trusted credentials → User. Until a device removes it, a machine that kept the old key could still sign for the house's names there.
+
 ## When it doesn't work
 
 - **The device still warns.** Check it trusted the certificate whose fingerprint `jag https status` shows. On an iPhone, the second step (Certificate Trust Settings) is the one people miss.

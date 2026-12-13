@@ -325,6 +325,19 @@ doctor_https() { # doctor exits 4 when anything warns: read its output, not its 
 }
 wait_for 30 "jag doctor on the holder passes its https check" doctor_https
 echo "ok: /trust offers the house root with the fingerprint jag https status shows"
+# Replacing the house root (T3): rotated on a machine that isn't the
+# holder, the whole house moves to it, with the key; the holder's
+# certificates then verify against the new root and not the old one.
+printf 'y\n' | on "$appm" "$JAG" https rotate >"$WORK/rotate.log" 2>&1 || { cat "$WORK/rotate.log" >&2; fail "jag https rotate failed on a$appm"; }
+new_fp=$(on "$appm" "$JAG" https status --json | jq -r '.data.root.fingerprint')
+[ "$new_fp" != "$fp" ] && [ "$(on "$appm" "$JAG" https status --json | jq -r '.data.root.generation')" = 2 ] || fail "jag https rotate didn't make a generation 2 root"
+moved() { for i in $(seq 1 "$agents"); do [ "$(house_root "$i")" = "$new_fp" ] && house "$i" '.self.inventory.https.has_key' >/dev/null || return 1; done; }
+wait_for 60 "every machine moves to the rotated root, with its key" moved
+on "$holder" "$JAG" https root >"$WORK/house2.crt"
+https_new() { on "$appm" curl -sf -m 5 --cacert "$WORK/house2.crt" --resolve "ai.local:443:$(addr "$holder")" https://ai.local/v1/models | jq -e .data; }
+wait_for 60 "https://ai.local on the holder verifies against the rotated root" https_new
+if https_get ai.local "$(addr "$holder")" /v1/models >/dev/null 2>&1; then fail "the holder's certificate still verifies against the old root"; fi
+echo "ok: the house moved to a rotated root, and the old one no longer verifies"
 on "$appm" "$JAG" apps name Echo --remove >/dev/null
 gone_echo() { ! on "$appm" python3 "$SCRIPTS/fake-app.py" mdns echo.local >/dev/null 2>&1; }
 wait_for 60 "echo.local stops answering once the name is removed" gone_echo

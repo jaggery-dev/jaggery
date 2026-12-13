@@ -29,6 +29,7 @@ import (
 const httpsHelp = `usage: jag https status    the house root for HTTPS, and which machines hold its key
        jag https root      print the house root, to save as a .crt file
        jag https trust     add the house root to this machine's trust store
+       jag https rotate    replace the house root, after a machine holding its key was lost
 
 Machines holding the house key serve https://jaggery.local, https://ai.local
 and app names on port 443. A device opens them without a warning once it
@@ -44,6 +45,10 @@ answering for jaggery.local makes it by itself; every machine in the house
 keeps the root, and machines that aren't laptops keep the key that signs
 certificates. A laptop keeps the key only if it made it. Compare the
 fingerprint here with the one a phone shows when it trusts the house.
+
+jag https rotate makes a new root and key; the house moves to it within a
+minute, and every device has to trust the house again. Do it when a machine
+that held the key is lost or leaves the house (jag forget says when).
 `
 
 // housePath is where an approved machine fetches the house root, with the
@@ -323,11 +328,14 @@ type httpsMachine struct {
 }
 
 func httpsCmd(args []string) error {
-	if len(args) != 1 || (args[0] != "status" && args[0] != "root" && args[0] != "trust") {
-		return usagef("jag https takes status, root or trust, for example jag https status")
+	if len(args) != 1 || (args[0] != "status" && args[0] != "root" && args[0] != "trust" && args[0] != "rotate") {
+		return usagef("jag https takes status, root, trust or rotate, for example jag https status")
 	}
-	if args[0] == "trust" {
+	switch args[0] {
+	case "trust":
 		return httpsTrust(os.Stdin, os.Stdout)
+	case "rotate":
+		return httpsRotate(os.Stdin, os.Stdout, time.Now())
 	}
 	dir, err := identity.StateDir()
 	if err != nil {
