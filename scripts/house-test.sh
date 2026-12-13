@@ -314,12 +314,13 @@ wait_for 60 "a$appm, holding the key, serves https://ai.local too" ai_on_appm
 if on "$appm" curl -s -m 5 --cacert "$WORK/house.crt" --resolve "evil.local:443:$(addr "$holder")" https://evil.local/ >/dev/null 2>&1; then
 	fail "the holder gave a certificate for a name the house doesn't answer for"
 fi
-on 1 "$JAG" https status | grep -q "serving HTTPS on 443" || fail "jag https status doesn't show who serves HTTPS"
+grep -q "serving HTTPS on 443" <<<"$(on 1 "$JAG" https status)" || fail "jag https status doesn't show who serves HTTPS"
 echo "ok: https://echo.local and https://ai.local verify against the house root, on the holder and on a$appm"
 # Trusting the house (T3): /trust shows the fingerprint jag https status
 # shows, and its .crt is the root jag https root prints.
 fp=$(on 1 "$JAG" https status --json | jq -r '.data.root.fingerprint')
-on "$appm" curl -sf -m 5 "http://$(addr "$holder"):7373/trust" | grep -qF "$fp" || fail "/trust doesn't show the fingerprint $fp"
+trust_page=$(on "$appm" curl -sf -m 5 "http://$(addr "$holder"):7373/trust") || fail "/trust didn't open on the holder"
+grep -qF "$fp" <<<"$trust_page" || fail "/trust doesn't show the fingerprint $fp"
 on "$appm" curl -sf -m 5 -o "$WORK/trust.crt" "http://$(addr "$holder"):7373/trust/house.crt" || fail "/trust/house.crt didn't download"
 [ "$(openssl x509 -inform DER -in "$WORK/trust.crt" -outform PEM)" = "$(openssl x509 -in "$WORK/house.crt")" ] || fail "/trust/house.crt isn't the house root"
 doctor_https() { # doctor exits 4 when anything warns: read its output, not its status
