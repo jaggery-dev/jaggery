@@ -281,6 +281,10 @@ fake_app serve "$(addr "$appm")" 7997 >/dev/null 2>&1 &
 appweb=$!
 on "$appm" python3 "$SCRIPTS/fake-app.py" serve 127.0.0.1 7996 >/dev/null 2>&1 &
 hiddenweb=$!
+# Detection runs as the app is added and is kept for a minute: wait for the
+# fake app to answer first, or a slow start leaves it unlisted that long.
+fake_up() { on "$appm" curl -s -m 2 -o /dev/null "http://$(addr "$appm"):7997/"; }
+wait_for 20 "a$appm's fake app answers" fake_up
 on "$appm" "$JAG" apps add Echo --port 7997 >/dev/null
 on "$appm" "$JAG" apps add Hidden --port 7996 >/dev/null
 wait_for 60 "a$appm lists its fake app" own_app "$appm" Echo
