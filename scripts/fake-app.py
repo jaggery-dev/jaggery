@@ -50,7 +50,8 @@ class App(socketserver.StreamRequestHandler):
                 self.wfile.flush()
             self.wfile.write(b"0\r\n\r\n")
             return
-        body = ("hello from the fake app; Host %s; forwarded host %s\n" % (host, headers.get("x-forwarded-host", "-"))).encode()
+        body = ("hello from the fake app; Host %s; forwarded host %s; forwarded proto %s\n" % (
+            host, headers.get("x-forwarded-host", "-"), headers.get("x-forwarded-proto", "-"))).encode()
         self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nX-Frame-Options: SAMEORIGIN\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s" % (len(body), body))
 
 

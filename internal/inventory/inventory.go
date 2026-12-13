@@ -138,7 +138,10 @@ type Report struct {
 	HTTPS *housekey.Info `json:"https,omitempty"`
 	// ServesWeb: the agent holds port 80, so http://jaggery.local works
 	// without a port. Set by the running agent.
-	ServesWeb   bool      `json:"serves_web,omitempty"`
+	ServesWeb bool `json:"serves_web,omitempty"`
+	// ServesHTTPS: the agent listens on 443 with the house key. Set by the
+	// running agent.
+	ServesHTTPS bool      `json:"serves_https,omitempty"`
 	Role        Role      `json:"role"`
 	BootTime    time.Time `json:"boot_time"`
 	CollectedAt time.Time `json:"collected_at"`
