@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"testing"
-	"time"
 )
 
 // serve runs a fake app and returns the address and port to probe.
@@ -60,27 +59,6 @@ func TestCatalogEntriesAreComplete(t *testing.T) {
 		if fp.Name == "" || fp.Description == "" || len(fp.Ports) == 0 || fp.Probe == "" || fp.Marker == "" {
 			t.Errorf("incomplete fingerprint: %+v", fp)
 		}
-	}
-}
-
-func TestCacheProbesOncePerTTL(t *testing.T) {
-	hits := 0
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) { hits++; _, _ = w.Write([]byte("marker")) })
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-	ap := netip.MustParseAddrPort(srv.Listener.Addr().String())
-
-	c := Cache{TTL: time.Minute, Catalog: []Fingerprint{{Name: "x", Ports: []int{int(ap.Port())}, Probe: "/", Marker: "marker"}}}
-	now := time.Now()
-	c.Get(context.Background(), ap.Addr(), now)
-	c.Get(context.Background(), ap.Addr(), now.Add(30*time.Second))
-	if hits != 1 {
-		t.Fatalf("probed %d times within the TTL, want 1", hits)
-	}
-	c.Get(context.Background(), ap.Addr(), now.Add(2*time.Minute))
-	if hits != 2 {
-		t.Fatalf("probed %d times after the TTL, want 2", hits)
 	}
 }
 

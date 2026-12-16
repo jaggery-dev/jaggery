@@ -165,6 +165,9 @@
   .app-name { font-size: 21px; font-weight: 700; color: var(--ink); line-height: 1.2; }
   .app-desc { font-size: 16px; line-height: 1.35; }
   .app-on { font-size: 14px; color: var(--ink-3); margin-top: 2px; }
+  .look-said { margin: 0 0 12px; font-size: 15px; color: var(--ink-3); }
+  .look-said:empty { display: none; }
+  .btn:disabled { opacity: 0.6; cursor: default; }
 
   /* Machine columns */
   .machines { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); align-items: start; }
@@ -351,7 +354,8 @@
 // Nothing else is fetched. Ask-first actions (approving a model, changing
 // who can do what) stay at a terminal, so every fix here is a command to
 // copy, not a button that does it. The chat's buttons are the exception: they
-// change only the house's own conversation and memory.
+// change only the house's own conversation and memory. So is "Look for apps",
+// which changes only what this page lists.
 
 const TABS = [["Home", "#/"], ["Chat", "#/chat"], ["AI", "#/ai"], ["Folders", "#/folders"], ["Settings", "#/settings"]];
 const WORDS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve"];
@@ -638,11 +642,13 @@ function homeView(ms) {
   const appsHtml = apps.length
     ? `<div class="apps">${apps.map(a => `<a class="app" href="${esc(a.url)}" target="_blank" rel="noopener">${monogram(a)}<div>
         <div class="app-name">${esc(a.name)}</div><div class="app-desc">${esc(a.description)}</div><div class="app-on">${a.link ? "link added on" : "on"} ${esc(a.machine)}${a.named ? ` · ${esc(a.local_name)}.local` : ""}</div></div></a>`).join("")}</div>`
-    : `<p class="empty">No apps found yet. Jaggery looks for apps like Jellyfin, Immich and Home Assistant on every machine that's on. Add others with <code>jag apps add</code>.</p>`;
+    : `<p class="empty">No apps found yet. <b>Look for apps</b> finds ones like Jellyfin, Immich and Home Assistant on every machine that's on. Add others with <code>jag apps add</code>.</p>`;
 
   return `<div class="hello"><h1>${esc(greeting())}${headline ? " " + esc(headline) : ""}</h1><p>${esc(houseSentence(ms))}</p></div>
     ${asks}
-    <section><div class="sec-head"><h2>Apps</h2><span class="sub">open from any phone or laptop at home</span></div>${appsHtml}</section>
+    <section><div class="sec-head"><h2>Apps</h2><span class="sub">open from any phone or laptop at home</span>
+      <button class="btn end" type="button" id="apps-look"${looking ? " disabled" : ""}>${looking ? "Looking…" : "Look for apps"}</button></div>
+      <p class="look-said" role="status">${esc(lookSaid)}</p>${appsHtml}</section>
     <section><div class="sec-head"><h2>Machines</h2><a class="end" href="#/settings/machines">Add a machine</a></div>
       <div class="machines">${ms.map(machineCard).join("")}</div></section>`;
 }
@@ -1288,6 +1294,29 @@ document.addEventListener("click", async ev => {
   const ok = await copy(b.dataset.copy);
   b.textContent = ok ? "Copied" : "Select and copy";
   setTimeout(() => { b.textContent = "Copy"; }, 1600);
+});
+
+// "Look for apps": every machine tries the apps Jaggery knows, now. Nothing
+// does that on a timer, since other programs' ports get the requests too.
+let looking = false, lookSaid = "";
+document.addEventListener("click", async ev => {
+  if (looking || !ev.target.closest("#apps-look")) return;
+  looking = true; lookSaid = "";
+  draw(false);
+  let said;
+  try {
+    const r = await fetch("/v1/house/apps/refresh", { method: "POST" });
+    if (!r.ok) throw new Error(r.status);
+    const missed = (await r.json()).missed || [];
+    said = "Done. New apps show here within a minute." + (missed.length ? ` Couldn't look on ${missed.join(", ")}.` : "");
+  } catch (e) {
+    said = "Couldn't look for apps. Is jag running on this machine?";
+  }
+  looking = false; lookSaid = said;
+  draw(false);
+  const b = document.getElementById("apps-look");
+  if (b && document.activeElement === document.body) b.focus({ preventScroll: true });
+  setTimeout(() => { if (lookSaid === said) { lookSaid = ""; draw(false); } }, 60000);
 });
 
 window.addEventListener("hashchange", () => draw(true));

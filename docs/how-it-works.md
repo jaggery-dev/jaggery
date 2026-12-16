@@ -31,7 +31,7 @@ The name holder also answers for the names the owner gives apps (`jag apps name 
 
 ## The page
 
-Every agent serves the same page on port 80 (when it may) and on 7373: machines, hardware, recognised apps, alerts and recent activity. Apps are recognised by probing known ports and matching what they answer ([the list](../internal/apps/apps.go)).
+Every agent serves the same page on port 80 (when it may) and on 7373: machines, hardware, recognised apps, alerts and recent activity. Apps are recognised by probing known ports and matching what they answer ([the list](../internal/apps/apps.go)): all of them once on a new machine and when someone presses **Look for apps**, and only the ones already found once a minute.
 
 The page's Chat tab is the *house chat*: threads anyone at home can use with the house's models and agents. It lives on one machine, the name holder when it was first used, and every machine's page reaches it there ([house chat](how-to/house-chat.md)).
 

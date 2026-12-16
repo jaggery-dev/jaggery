@@ -13,6 +13,7 @@ import (
 )
 
 const appsHelp = `usage: jag apps                                  the apps on the page, house-wide
+       jag apps refresh                          look for new apps on every machine
        jag apps add <name> --port <port> [--path /web] [--description <text>]
                                                  an app on this machine Jaggery doesn't know
        jag apps add <name> --url <address> [--description <text>]
@@ -23,10 +24,13 @@ const appsHelp = `usage: jag apps                                  the apps on t
                                                  the house opens it at <name>.local
        jag apps name <app> --remove              take the name away
 
-Jaggery finds well-known apps by itself. Add the rest on the machine that runs
-them; every phone and laptop in the house sees them on the page within a
-minute. An app added by --port is shown only while that port answers on this
-machine's network address, so the page never links to something that's off.
+Jaggery looks for well-known apps once, when it first runs on a machine, and
+again when you ask: jag apps refresh, or "Look for apps" on the page. In
+between it checks only the apps it found, so one that stops leaves the page
+until it's back. Add the rest on the machine that runs them; every phone and
+laptop in the house sees them on the page within a minute. An app added by
+--port is shown only while that port answers on this machine's network
+address, so the page never links to something that's off.
 Adding a name again replaces it; an entry on a found app's port renames it.
 
 An app's name (jag apps name "Open WebUI" chat) is one word of lower-case
@@ -99,6 +103,11 @@ func appsCmd(args []string) error {
 			return err
 		}
 		return nameApp(dir, args[1:])
+	case "refresh":
+		if len(args) != 1 {
+			return usagef("usage: jag apps refresh")
+		}
+		return refreshApps(os.Stdout)
 	case "list", "ls":
 		return listApps()
 	case "-h", "--help", "help":
@@ -158,7 +167,7 @@ func listApps() error {
 		}
 	}
 	if shown == 0 {
-		fmt.Println("  nothing yet (is the agent running? apps are checked once a minute)")
+		fmt.Println("  nothing yet (is the agent running? jag apps refresh looks for new apps)")
 	}
 	return nil
 }
@@ -199,7 +208,7 @@ func nameApp(dir string, args []string) error {
 	snap := loadHouse()
 	a, ok := ownApp(snap, app)
 	if !ok {
-		return fmt.Errorf("no app called %q on this machine; `jag apps` lists them (is the agent running? apps are checked once a minute)", app)
+		return fmt.Errorf("no app called %q on this machine; `jag apps` lists them, and `jag apps refresh` looks for new ones (is the agent running?)", app)
 	}
 	if a.URL != "" {
 		return fmt.Errorf("%q is a link to %s, not an app on this machine, so it can't have a name", a.Name, a.URL)

@@ -1249,6 +1249,9 @@ func serveAgentAPI(id *identity.Identity, store *home.Store, port int) (*http.Se
 		houseActivityHandler(id, store, activityRec.log)(w, r)
 	})
 
+	mux.HandleFunc("POST "+houseAppsRefreshPath, houseAppsRefreshHandler(id.Name, refreshOwnApps, store.List,
+		func(ctx context.Context, p home.Peer) error { return askAppsRefresh(ctx, id, p) }))
+
 	registerRouter(mux, id, store)
 	registerMCP(mux, id, store)
 	mux.Handle(houseChatPath, chatEntry(id, store, true))
@@ -1325,6 +1328,7 @@ func serveSecureAPI(id *identity.Identity, store *home.Store, port int) (*http.S
 	})
 
 	mux.HandleFunc("POST "+reach.Path, reachHandler(id))
+	mux.HandleFunc("POST "+appsRefreshPath, appsRefreshHandler(refreshOwnApps))
 	mux.HandleFunc("POST "+filesPath, filesHandler(identity.StateDir, peerNameFrom(store)))
 	mux.Handle(houseChatPath, chatEntry(id, store, false))
 	mux.HandleFunc("GET "+chatExportPath, chatExportHandler)

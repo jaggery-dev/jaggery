@@ -34,6 +34,10 @@ Why Jaggery works the way it does: the choices that shaped it and the measuremen
 - **Port 80 is free on macOS and needs a capability on Linux** (`AmbientCapabilities=CAP_NET_BIND_SERVICE` in the unit, never root). Everything also works on 7373, for when 80 is taken (a NAS's own UI).
 - **"Obvious" ports are often taken** on a machine that already does something. Never assume one is free.
 
+## Apps (`internal/apps`)
+
+- **Look for apps when a person asks, not on a timer.** Recognising an app means sending a web request to its usual port, and whatever else listens there gets it. Trying the whole catalog every minute cut off a screen-sharing program once a minute: it used Portainer's port and took each new connection in place of the live one. The catalog grows, so the chance of that grows too. Now the whole catalog is tried once on a new machine and when someone asks; the minute check covers only apps already found.
+
 ## macOS (`scripts/install.sh`, macOS mode)
 
 - **Local Network privacy blocks a process no session owns.** An agent started with `nohup` from a shell that then closed lost the LAN entirely (`sendmsg: no route to host`), then elected itself, because it couldn't hear anyone.
