@@ -7,11 +7,11 @@
 // everyone's). An app counts only if a path it always serves answers with a
 // marker only it uses. Probes go to the machine's LAN address, not localhost,
 // so an app is listed only if other devices in the house can actually open it.
+// When the catalog is tried is Cache's business.
 package apps
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -173,42 +173,4 @@ func matches(ctx context.Context, c *http.Client, url, marker string) bool {
 		return false
 	}
 	return strings.Contains(strings.ToLower(string(body)), strings.ToLower(marker))
-}
-
-// Cache runs Detect at most once per TTL. Inventory is collected every few
-// seconds for each peer that asks, and apps come and go far more slowly.
-// A change to the owner's entries counts at once, without waiting out the TTL.
-type Cache struct {
-	TTL     time.Duration
-	Catalog []Fingerprint
-	// Custom, if set, returns the owner's entries (jag apps add).
-	Custom func() []Custom
-	// Names, if set, returns the names the owner gave apps (jag apps name).
-	Names func() []Name
-
-	mu     sync.Mutex
-	at     time.Time
-	addr   netip.Addr
-	custom string
-	found  []App
-}
-
-func (c *Cache) Get(ctx context.Context, addr netip.Addr, now time.Time) []App {
-	var custom []Custom
-	if c.Custom != nil {
-		custom = c.Custom()
-	}
-	var names []Name
-	if c.Names != nil {
-		names = c.Names()
-	}
-	key := fmt.Sprint(custom)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if addr != c.addr || key != c.custom || c.at.IsZero() || now.Sub(c.at) >= c.TTL {
-		c.found = Merge(Detect(ctx, addr, c.Catalog), custom, func(port int) bool { return PortAnswers(ctx, addr, port) })
-		c.addr, c.at, c.custom = addr, now, key
-	}
-	// Names cost nothing to apply, so a new or removed one shows at once.
-	return ApplyNames(c.found, names)
 }

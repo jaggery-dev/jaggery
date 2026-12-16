@@ -211,6 +211,22 @@ for i in $(seq 1 "$agents"); do
 	wait_for 90 "a$i sees every other machine approved and reachable" all_reachable "$i"
 done
 
+# ---- Looking for apps: a known app started after a1's first look isn't
+# found, and its port gets no request, until someone asks on another machine.
+mkdir -p "$WORK/portainer"
+echo '<title>Portainer</title>' >"$WORK/portainer/index.html"
+on 1 python3 -u -m http.server 9000 --bind "$(addr 1)" --directory "$WORK/portainer" >"$WORK/portainer.log" 2>&1 &
+portainer=$!
+portainer_up() { on 1 sh -c "ss -ltn | grep -q ':9000 '"; }
+wait_for 10 "the fake app is up" portainer_up
+sleep 75 # longer than the minute between checks
+if grep -q GET "$WORK/portainer.log"; then fail "a1 sent a request to a port with no app found on it"; fi
+out=$(on 2 "$JAG" apps refresh) || fail "jag apps refresh failed on a2: $out"
+grep -q "looked for apps on a1, a2" <<<"$out" || fail "not every machine looked: $out"
+wait_for 60 "an app found by the look reaches a2" app_on_a2 '.name == "Portainer" and .port == 9000'
+kill "$portainer" 2>/dev/null || true
+echo "ok: machines look for apps when asked, not on a timer"
+
 # ---- App names (track W1): a name given on a1 reaches a2's page; a2 can't
 # give the same name to its own app; the name goes when a1 removes it.
 on 1 python3 -m http.server 7999 --bind "$(addr 1)" >/dev/null 2>&1 &

@@ -185,6 +185,7 @@ including the ones held back or refused. The day looks like 2026-10-07.
 
 ```
 usage: jag apps                                  the apps on the page, house-wide
+       jag apps refresh                          look for new apps on every machine
        jag apps add <name> --port <port> [--path /web] [--description <text>]
                                                  an app on this machine Jaggery doesn't know
        jag apps add <name> --url <address> [--description <text>]
@@ -195,10 +196,13 @@ usage: jag apps                                  the apps on the page, house-wid
                                                  the house opens it at <name>.local
        jag apps name <app> --remove              take the name away
 
-Jaggery finds well-known apps by itself. Add the rest on the machine that runs
-them; every phone and laptop in the house sees them on the page within a
-minute. An app added by --port is shown only while that port answers on this
-machine's network address, so the page never links to something that's off.
+Jaggery looks for well-known apps once, when it first runs on a machine, and
+again when you ask: jag apps refresh, or "Look for apps" on the page. In
+between it checks only the apps it found, so one that stops leaves the page
+until it's back. Add the rest on the machine that runs them; every phone and
+laptop in the house sees them on the page within a minute. An app added by
+--port is shown only while that port answers on this machine's network
+address, so the page never links to something that's off.
 Adding a name again replaces it; an entry on a found app's port renames it.
 
 An app's name (jag apps name "Open WebUI" chat) is one word of lower-case

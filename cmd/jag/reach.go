@@ -37,9 +37,10 @@ const (
 // inventory report it hands out.
 var lastInbound atomic.Pointer[reach.Report]
 
-// appCache keeps app detection to once a minute; peers ask for inventory far
-// more often than apps change.
-var appCache = apps.Cache{TTL: time.Minute, Catalog: apps.Catalog, Custom: func() []apps.Custom {
+// appCache checks the apps already found once a minute; peers ask for
+// inventory far more often than apps change. It looks for new ones only when
+// asked (appsrefresh.go).
+var appCache = apps.Cache{TTL: time.Minute, Catalog: apps.Catalog, Dir: identity.StateDir, Custom: func() []apps.Custom {
 	dir, err := identity.StateDir()
 	if err != nil {
 		return nil

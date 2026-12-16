@@ -1,8 +1,20 @@
 # Put your own apps and links on the page
 
-Jaggery finds well-known apps by itself (Jellyfin, Immich, Home Assistant, Open WebUI and others) on every machine that's on, and lists them on the page under Apps. Add the rest yourself: an app Jaggery doesn't know, a link to something that isn't a Jaggery machine, or a better description for an app it found.
+Jaggery finds well-known apps (Jellyfin, Immich, Home Assistant, Open WebUI and others) and lists them on the page under Apps. Add the rest yourself: an app Jaggery doesn't know, a link to something that isn't a Jaggery machine, or a better description for an app it found.
 
 Run these on the machine that runs the app. Every phone and laptop in the house sees the change on the page within a minute.
+
+## A new app Jaggery knows
+
+Jaggery looks for apps once, when it first runs on a machine. After you install another, press **Look for apps** on the page, or run this on any machine:
+
+```sh
+jag apps refresh
+```
+
+Every machine that's on looks, and what they find shows on the page within a minute. Between looks, Jaggery checks only the apps it has already found: one that stops leaves the page, and comes back when it starts again. An app that was off during the last look isn't listed until you look again.
+
+It doesn't look on a timer because looking means sending a web request to every port a known app might use, and any other program on one of those ports gets that request too.
 
 ## An app Jaggery doesn't know
 
@@ -62,7 +74,7 @@ jag apps                 # what was added here, then everything on the page
 jag apps remove Grafana
 ```
 
-Adding the same name again replaces the entry. Entries and names live in `apps.json` in the state directory.
+Adding the same name again replaces the entry. Entries and names live in `apps.json` in the state directory, and what the last look found in `found-apps.json`.
 
 ## Missing an app everyone has?
 
